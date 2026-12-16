@@ -1,0 +1,295 @@
+id = "redline"
+name = "Redline"
+version = "0.5.1"
+description = "A 16-module client shell: fullbright, clean hitboxes, toggle sprint, an FPS page, animated capes with Lunar shop import, a minimap and full-screen map with waypoints and layer slider, Edit-HUD, durability readouts, menu wallpaper backgrounds, media controls and freecam in personal builds."
+authors = []
+# A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
+api = "0.2"
+side = "client"
+# registries: "May add blocks, items, mob effects and entity types to your worlds".
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "f1bb66f353cf67f2aa4665293fc75c8d91186fc7"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+# --- Redline port (Nov 22): support modules ---
+
+[[native.module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "redline"
+source = "src/modules/redline.rs"
+
+# TEMP-DISABLED module hitbox-state (gizmos not a horizon_client module in Nov22)
+
+[[native.module]]
+id = "cape"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_cape"
+source = "src/modules/cape.rs"
+
+[[native.module]]
+id = "theme"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_theme"
+source = "src/modules/theme.rs"
+
+[[native.module]]
+id = "settings"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_settings"
+source = "src/modules/settings.rs"
+
+[[native.module]]
+id = "ui"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_ui"
+source = "src/modules/ui_primitives.rs"
+
+[[native.module]]
+id = "hud-logic"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_hudlogic"
+source = "src/modules/hud_logic.rs"
+
+[[native.module]]
+id = "menu-logic"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_menu"
+source = "src/modules/menu_logic.rs"
+
+[[native.module]]
+id = "title-logic"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_titlelogic"
+source = "src/modules/title_logic.rs"
+
+[[native.module]]
+id = "snow-data"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_snow"
+source = "src/modules/snow_data.rs"
+
+[[native.module]]
+id = "map-logic"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_maplogic"
+source = "src/modules/map_logic.rs"
+
+[[native.module]]
+id = "waypoint-logic"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_waypoints"
+source = "src/modules/waypoint_logic.rs"
+
+[[native.module]]
+id = "platform"
+file = "crates/horizon-client/src/game.rs"
+name = "redline_platform"
+source = "src/modules/platform.rs"
+
+[[native.module]]
+id = "cape-flow"
+file = "crates/horizon-client/src/game/interface/perspective.rs"
+name = "redline_flow"
+source = "src/modules/cape_flow_lib.rs"
+
+# --- Redline port: mixins ---
+
+[[native.mixin]]
+id = "frame"
+target = "horizon_client::game::native_disconnect::Game<'_>::native_frame_end"
+kind = "HEAD"
+helper = "src/mixins/frame.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "key"
+target = "horizon_client::game::native_hooks::input_key::Game<'_>::native_input_key"
+kind = "HEAD"
+helper = "src/mixins/key.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" }, { name = "key", ty = "&str", value = "key" }, { name = "action", ty = "mod_api::KeyAction", value = "action" }, { name = "modifiers", ty = "u32", value = "modifiers" }]
+
+[[native.mixin]]
+id = "held"
+target = "horizon_client::game::native_hooks::render_hand::Game<'_>::native_render_hand"
+kind = "HEAD"
+helper = "src/mixins/held.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "render", ty = "&mut ::mod_api::HandRender<'_>", value = "render" }]
+
+[[native.mixin]]
+id = "zoom"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_zoom"
+kind = "HEAD"
+helper = "src/mixins/zoom.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "zoom", ty = "&mut Option<mod_api::Zoom>", value = "&mut *zoom" }]
+
+[[native.mixin]]
+id = "hud"
+target = "horizon_client::game::native_hooks::gui_render_post::Game<'_>::native_gui_render_post"
+kind = "HEAD"
+helper = "src/mixins/hud.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "batch" }, { name = "gui_hidden", ty = "bool", value = "gui_hidden" }]
+
+[[native.mixin]]
+id = "menu"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_render_post"
+kind = "HEAD"
+helper = "src/mixins/menu.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "draw" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }]
+
+[[native.mixin]]
+id = "packs-screen"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_render_post"
+kind = "HEAD"
+helper = "src/mixins/packs_screen.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "draw" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }]
+
+[[native.mixin]]
+id = "menu-bg"
+target = "horizon_client::game::native_hooks::screen_render_stages::Game<'_>::native_screen_render_background"
+kind = "HEAD"
+helper = "src/mixins/menu_bg.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "draw" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }]
+
+[[native.mixin]]
+id = "loading-bg"
+target = "horizon_client::game::screen_backgrounds::Game<'_>::draw_level_loading_background"
+kind = "RETURN"
+helper = "src/mixins/loading_bg.rs"
+bindings = [{ name = "value", ty = "()", value = "$value" }, { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "batch" }, { name = "reason", ty = "crate::game::redline::LoadingReason", value = "reason" }]
+
+[[native.mixin]]
+id = "nametag"
+target = "horizon_client::game::native_hooks::render_name_tag::Game<'_>::native_render_name_tag"
+kind = "HEAD"
+helper = "src/mixins/nametag.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "entity_id", ty = "u32", value = "entity_id" }, { name = "kind", ty = "&str", value = "kind" }, { name = "vanilla_visible", ty = "bool", value = "vanilla_visible" }, { name = "visible", ty = "&mut bool", value = "visible" }, { name = "text", ty = "&mut Option<String>", value = "text" }]
+
+[[native.mixin]]
+id = "blur"
+target = "horizon_client::game::native_hooks::client_services::Game<'_>::native_menu_background"
+kind = "HEAD"
+helper = "src/mixins/blur.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "radius", ty = "&mut Option<f32>", value = "radius" }]
+
+[[native.mixin]]
+id = "clicks"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_pressed_pre"
+kind = "HEAD"
+helper = "src/mixins/clicks.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }, { name = "button", ty = "i32", value = "button" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
+
+[[native.mixin]]
+id = "drag"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_dragged_pre"
+kind = "HEAD"
+helper = "src/mixins/drag.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }, { name = "button", ty = "i32", value = "button" }, { name = "delta", ty = "[f32; 2]", value = "delta" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
+
+[[native.mixin]]
+id = "release"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_released_pre"
+kind = "HEAD"
+helper = "src/mixins/release.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }, { name = "button", ty = "i32", value = "button" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
+
+[[native.mixin]]
+id = "scroll"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_scrolled_pre"
+kind = "HEAD"
+helper = "src/mixins/scroll.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }, { name = "scroll", ty = "[f64; 2]", value = "scroll" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
+
+[[native.mixin]]
+id = "tooltip"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_tooltip"
+kind = "HEAD"
+helper = "src/mixins/tooltip.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "stack", ty = "&crate::items::ItemStack", value = "stack" }, { name = "lines", ty = "&mut Vec<(crate::text::Text, u32)>", value = "&mut *lines" }]
+
+[[native.mixin]]
+id = "zoom-wheel"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_mouse_scrolling"
+kind = "HEAD"
+helper = "src/mixins/wheel.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "scroll", ty = "[f64; 2]", value = "scroll" }, { name = "accumulated", ty = "[i32; 2]", value = "accumulated" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
+
+[[native.mixin]]
+id = "title-key"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_pressed_pre"
+kind = "HEAD"
+helper = "src/mixins/title_key.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }, { name = "key", ty = "&str", value = "key" }, { name = "repeat", ty = "bool", value = "repeat" }, { name = "modifiers", ty = "u32", value = "modifiers" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
+
+[[native.mixin]]
+id = "hitbox-entry"
+target = "horizon_client::game::debug_keys::Game<'_>::debug_entry"
+kind = "RETURN"
+helper = "src/mixins/hitbox_entry.rs"
+bindings = [{ name = "value", ty = "bool", value = "$value" }, { name = "path", ty = "&str", value = "path" }]
+
+[[native.mixin]]
+id = "hitbox-box"
+target = "horizon_client::game::debug_keys::Game<'_>::debug_gizmos"
+kind = "OVERWRITE"
+fingerprint = "abb0c71fb38ad68060f9b82bf0b7793b90415ace950a83dc2948b11065a9b98b"
+helper = "src/mixins/hitbox.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "alpha", ty = "f32", value = "alpha" }, { name = "camera", ty = "[f64; 3]", value = "camera" }]
+
+[[native.mixin]]
+id = "cape-entities"
+target = "horizon_client::game::Game<'_>::entity_geometry"
+kind = "HEAD"
+helper = "src/mixins/cape_entities.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::Game<'_>", value = "self" }]
+
+[[native.mixin]]
+id = "boot-cover"
+target = "horizon_client::game::startup_menu::Loading::draw_menu"
+kind = "HEAD"
+helper = "src/mixins/boot_cover.rs"
+bindings = [{ name = "loading", ty = "&mut crate::game::Loading", value = "&mut *self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "batch" }]
+cancellable = true
+
+[[native.mixin]]
+id = "cape-flow-hook"
+target = "horizon_client::game::perspective::Game<'_>::player_cape_geometry"
+kind = "WRAP_OPERATION"
+selector = "horizon_client::mobs::render::cape"
+ordinal = 0
+require = 1
+helper = "src/mixins/cape_flow.rs"
+bindings = [{ name = "m", ty = "&crate::mobs::Mob", value = "$arg0" }, { name = "alpha", ty = "f32", value = "$arg1" }, { name = "base", ty = "glam::Mat4", value = "$arg2" }, { name = "uv", ty = "[f32; 4]", value = "$arg3" }, { name = "light", ty = "u32", value = "$arg4" }, { name = "data", ty = "&crate::mobs::MobData", value = "$arg5" }, { name = "out", ty = "&mut Vec<crate::mesher::Vertex>", value = "$arg6" }, { name = "operation", ty = "impl FnOnce(&crate::mobs::Mob, f32, glam::Mat4, [f32; 4], u32, &crate::mobs::MobData, &mut Vec<crate::mesher::Vertex>) -> ()", value = "$operation" }]
+
+[[native.mixin]]
+id = "fx"
+target = "horizon_client_render::screen_effects::ScreenEffects::build"
+kind = "RETURN"
+helper = "src/mixins/fx.rs"
+bindings = [{ name = "value", ty = "Vec<ScreenQuad>", value = "$value" }, { name = "input", ty = "&ScreenInputs", value = "input" }]
+
+[[native.mixin]]
+id = "world"
+target = "horizon_client::game::native_custom_geometry::Game<'_>::fill_world_geometry"
+kind = "WRAP_OPERATION"
+selector = "self.native_submit_custom_geometry"
+ordinal = 0
+require = 1
+helper = "src/mixins/world_primitives.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "$receiver" }, { name = "view", ty = "&mod_api::WorldRenderView", value = "$arg0" }, { name = "draw", ty = "&mut crate::world_geometry::WorldGeometry", value = "$arg1" }, { name = "operation", ty = "impl FnOnce(&mut Game<'_>, &mod_api::WorldRenderView, &mut crate::world_geometry::WorldGeometry) -> ()", value = "$operation" }]
+
+[[native.mixin]]
+id = "fullbright"
+target = "horizon_client::game::render_tick::Game<'_>::tick_frame_visuals"
+kind = "WRAP_OPERATION"
+selector = "self.hold_fullbright"
+ordinal = 0
+require = 1
+helper = "src/mixins/fullbright.rs"
+bindings = [{ name = "game", ty = "&mut Game<'_>", value = "$receiver" }, { name = "operation", ty = "impl FnOnce(&mut Game<'_>) -> ()", value = "$operation" }]
+
+# TODO (deferred): mods (Options>Mods registration).
+

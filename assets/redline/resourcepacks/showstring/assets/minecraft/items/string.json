@@ -1,0 +1,11 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "minecraft:item/string",
+    "tints": [
+      {
+        "type": "redline:show_string_item"
+      }
+    ]
+  }
+}
