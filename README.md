@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/redline/logo.png" width="128" alt="Redline Logo"/></p>
+
 # Redline
 
 **Client-side native mixin mod for Horizon 26.3** — Nov 22 update
