@@ -2090,6 +2090,52 @@ fn page_dy() -> f32 {
     remaining * remaining * PAGE_RISE_PX
 }
 
+/// Bottom edge of a module page's row viewport: `GAP` above the
+/// footer rule — the same pad the grid's `list_clip` keeps
+/// (`avail_h` subtracts it) — so a page's last row card (inset 3px
+/// inside its row) clears the rule by GAP+3 even when rows are
+/// fit-scaled to end exactly here.
+fn page_viewport_bottom(l: &Layout) -> f32 {
+    l.panel[1] + l.panel[3] - FOOTER_H - GAP
+}
+
+/// Total height a page's rows occupy at their natural heights,
+/// including the Cape import block's advance after its Folder row.
+/// The fit-scale divides the viewport by this, so that block is
+/// accounted for instead of only the row count.
+fn page_content_height(module: Module, rows: &[(&'static str, Ctl)]) -> f32 {
+    rows.iter()
+        .enumerate()
+        .map(|(i, (_, ctl))| row_height(module, ctl) + cape_import_advance(module, i))
+        .sum()
+}
+
+/// A page row's height, fit-scaled so the whole page ends at
+/// `page_viewport_bottom` instead of crossing the footer rule.
+/// Pages that already fit keep `row_height` exactly (Waypoints'
+/// 9×36 ends well above the rule); Performance's 10 rows shrink
+/// 36 → 34.4 at a full panel (344px viewport / 360px content), so
+/// Low Latency sits fully visible above the rule with no scrolling
+/// to reach it. `rows_top` includes `page_dy`, so the fit (and the
+/// geometry draw, click and drag all recompute from it) holds
+/// mid-intro too. Below `PAGE_ROW_H_FLOOR` the floor wins and any
+/// remainder is handled by the draw clip + hit-test gate instead.
+fn page_fitted_row_height(
+    l: &Layout,
+    module: Module,
+    ctl: &Ctl,
+    content_h: f32,
+    rows_top: f32,
+) -> f32 {
+    let base = row_height(module, ctl);
+    if content_h <= 0.0 {
+        return base;
+    }
+    let avail = page_viewport_bottom(l) - rows_top;
+    let fitted = base * (avail / content_h);
+    base.min(fitted.max(PAGE_ROW_H_FLOOR))
+}
+
 /// The full-width band the page rows and their hairlines span: the same
 /// inset the menu list uses.
 fn page_band(l: &Layout) -> [f32; 2] {
@@ -2505,9 +2551,12 @@ fn draw_page(
     // hairline dividers and no square hover bar anywhere on the page.
     // Row y/heights are unchanged, so click/drag geometry is intact.
     let rows_top = page_rows_top(l) + page_dy();
+    let viewport_bottom = page_viewport_bottom(l);
+    let content_h = page_content_height(module, &rows);
+    let clip_start = batch.vertices.len();
     let mut y = rows_top;
     for (row, (label, ctl)) in rows.iter().enumerate() {
-        let height = row_height(module, ctl);
+        let height = page_fitted_row_height(l, module, ctl, content_h, rows_top);
         let key = module.index() * ROWS_PER_MODULE + row;
         let card_rect = [band_x, y + 3.0, band_w, height - 6.0];
         // Flat, calm CHIP surface at rest (CARD's steep elevation
@@ -2516,7 +2565,7 @@ fn draw_page(
         // Eased hover: CHIP_ON crossfaded in by the single-slot
         // PAGE_HOVER ease (fades out on the row it last belonged to).
         let row_key = module.index() * ROWS_PER_MODULE + row;
-        let row_hot = inside(card_rect, mouse);
+        let row_hot = inside(card_rect, mouse) && mouse[1] < viewport_bottom;
         let mut hv = PAGE_HOVER.with(|c| c.get());
         let last_key = PAGE_HOVER_KEY.with(|c| c.get());
         if row_hot {
@@ -2652,6 +2701,20 @@ fn draw_page(
             draw_cape_import(game, batch, label_x, right, y, mouse);
             y += cape_import_advance(module, row);
         }
+    }
+    // Cut any overhang — only possible when the row floor binds on a
+    // short panel — to the page viewport above the footer rule, the
+    // same HudBatch scissor the grid uses for its edge rows. At a
+    // normal panel height the fit-scaled rows end at (or above) the
+    // viewport bottom and nothing is cloned.
+    if y > viewport_bottom {
+        batch.clip_since(
+            clip_start,
+            l.panel[0] + PAD,
+            page_rows_top(l),
+            l.panel[0] + l.panel[2] - PAD,
+            viewport_bottom,
+        );
     }
 
     if module == Module::Cape {
@@ -2864,11 +2927,19 @@ pub(super) fn drag_slider(
     let l = layout(rect[2], rect[3]);
     // Controls anchor 14px inside the option cards (matches draw_page).
     let right = l.panel[0] + l.panel[2] - PAD - 14.0;
-    let mut y = page_rows_top(&l) + page_dy();
     let rows = rows_for(game, module, &current());
+    let rows_top = page_rows_top(&l) + page_dy();
+    let viewport_bottom = page_viewport_bottom(&l);
+    let content_h = page_content_height(module, &rows);
+    let mut y = rows_top;
     for (i, (_, ctl)) in rows.iter().enumerate() {
-        let height = row_height(module, ctl);
+        let height = page_fitted_row_height(&l, module, ctl, content_h, rows_top);
         if i == row {
+            // Below the viewport (footer zone) a drag never moves a
+            // slider — the same gate the click path applies.
+            if mouse[1] >= viewport_bottom {
+                return;
+            }
             if let Ctl::Slider { min, max, .. } = ctl {
                 let track = slider_rect(right, y, height);
                 let t = ((mouse[0] - track[0]) / track[2]).clamp(0.0, 1.0);
@@ -3595,9 +3666,12 @@ pub(super) fn click(
     // row controls anchor 14px inside it, matching draw_page.
     let right = l.panel[0] + l.panel[2] - PAD;
     let control_right = right - 14.0;
-    let mut y = page_rows_top(&l) + page_dy();
+    let rows_top = page_rows_top(&l) + page_dy();
+    let viewport_bottom = page_viewport_bottom(&l);
+    let content_h = page_content_height(module, &rows);
+    let mut y = rows_top;
     for (i, (_, ctl)) in rows.iter().enumerate() {
-        let height = row_height(module, ctl);
+        let height = page_fitted_row_height(&l, module, ctl, content_h, rows_top);
         let mut change = None;
         match ctl {
             Ctl::Toggle(_) => {
@@ -3647,6 +3721,11 @@ pub(super) fn click(
                 }
             }
         }
+        // A click in the footer zone (at/below the page viewport
+        // bottom) never actuates a row, even if a floor-bound row's
+        // rect extends under the pointer there — hit-testing stops
+        // at exactly the edge the draw clips to.
+        let change = if mouse[1] < viewport_bottom { change } else { None };
         if let Some(act) = change {
             // A row took the click: the URL field gives up the focus.
             STATE.with_borrow_mut(|st| st.create.field = Field::Name);
@@ -3660,15 +3739,15 @@ pub(super) fn click(
             let left = l.panel[0] + PAD + CAPE_CARD_W + CAPE_COL_GAP + 14.0;
             let (field, paste, download, _) =
                 cape_import_rects(left, right, y, current().language == 1);
-            if inside(field, mouse) {
+            if inside(field, mouse) && mouse[1] < viewport_bottom {
                 STATE.with_borrow_mut(|st| st.create.field = Field::CapeImport);
                 return true;
             }
-            if inside(paste, mouse) {
+            if inside(paste, mouse) && mouse[1] < viewport_bottom {
                 cape_import_paste();
                 return true;
             }
-            if inside(download, mouse) {
+            if inside(download, mouse) && mouse[1] < viewport_bottom {
                 cape_import_start(game);
                 return true;
             }

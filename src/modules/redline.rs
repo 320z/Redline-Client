@@ -75,7 +75,7 @@ pub const ID: &str = "redline";
 /// `draw_level_loading_background` (its local `use` of that name makes
 /// the mixin patcher refuse injected code that mentions it).
 pub(super) type LoadingReason = horizon_client::level_loading::Reason;
-pub const VERSION: &str = "0.6.0";
+pub const VERSION: &str = "0.6.1";
 /// Build-time feature switches: personal builds keep both `true`;
 /// `scripts/build-public.sh` flips them to `false` in the public copy so
 /// Media and FreeCam are absent from the compiled binary. Keep in sync

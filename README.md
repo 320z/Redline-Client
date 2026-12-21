@@ -3,7 +3,7 @@
 # Redline
 
 **Client-side native mixin mod for Horizon 26.3** — Dec 20 update
-(`c666da0ce8ba97d5542e9d321d40f9df10455e29`), version 0.6.0.
+(`c666da0ce8ba97d5542e9d321d40f9df10455e29`), version 0.6.1.
 
 Redline is a Rust mod compiled against the exact Horizon revision it runs
 on, through Horizon's native mixin system. It declares `side = "client"`:

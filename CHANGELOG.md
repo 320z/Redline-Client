@@ -2,6 +2,15 @@
 
 All notable changes to Redline are recorded here.
 
+## [0.6.1] - 2026-12-21
+
+### Fixed
+
+- **Module page row layout/clipping.** Pages are fit-scaled and
+  clipped to a viewport above the footer divider, so bottom rows
+  (e.g. Low Latency on the 10-row Performance tab) sit cleanly
+  above the footer line and never intercept footer clicks.
+
 ## [0.6.0] - 2026-12-21
 
 English/Russian interface, Motion Blur, and the Horizon 12-20 port on

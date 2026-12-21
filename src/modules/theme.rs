@@ -180,10 +180,18 @@ pub const ROWS_PER_MODULE: usize = 12;
 // glass panel as the menu list. Label left, control right, one row height.
 pub const PAGE_ROW_H: f32 = 36.0;
 /// Dense pages once tightened to 32, but the 28px chips then poked
-/// past their row cards' borders; at the unified 36 every page fits
-/// with room to spare (densest: Waypoints 9×36 ends panel+436,
-/// Cape 6×36 + import block ends +382 — footer rule at +464).
+/// past their row cards' borders; at the unified 36 most pages fit
+/// with room to spare (Waypoints 9×36 ends panel+436, Cape 6×36 +
+/// import block ends +382 — footer rule at +464). The densest page,
+/// Performance (10 rows), is fit-scaled by `menu_logic`'s
+/// `page_fitted_row_height` so its last row ends 8px above the rule
+/// instead of crossing it.
 pub const PAGE_ROW_H_TIGHT: f32 = 36.0;
+/// Floor for that fit-scale: below 24px rows the 28px chips and 18px
+/// switches stop reading as controls. On a panel too short for the
+/// floor, rows keep it, the draw clips to the page viewport, and
+/// hit-testing stops at the viewport bottom (see `menu_logic`).
+pub const PAGE_ROW_H_FLOOR: f32 = 24.0;
 /// Rows start this far below the back chip's top: back chip + title/hint
 /// header line, then the rows. Vertical geometry is the pre-v3 page's.
 pub const PAGE_ROWS_DY: f32 = 48.0;

@@ -1,6 +1,6 @@
 id = "redline"
 name = "Redline"
-version = "0.6.0"
+version = "0.6.1"
 description = "A 17-module client shell: fullbright, clean hitboxes, toggle sprint, an FPS page, animated capes with Lunar shop import, a minimap and full-screen map with waypoints and layer slider, Edit-HUD, durability readouts, menu wallpaper backgrounds, media controls and freecam in personal builds."
 authors = []
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
