@@ -2,8 +2,8 @@
 
 # Redline
 
-**Client-side native mixin mod for Horizon 26.3** — Nov 22 update
-(`f1bb66f353cf67f2aa4665293fc75c8d91186fc7`), version 0.5.1.
+**Client-side native mixin mod for Horizon 26.3** — Dec 20 update
+(`c666da0ce8ba97d5542e9d321d40f9df10455e29`), version 0.6.0.
 
 Redline is a Rust mod compiled against the exact Horizon revision it runs
 on, through Horizon's native mixin system. It declares `side = "client"`:
@@ -17,9 +17,11 @@ Design commitments:
   Rust toolchain. No separate toolchain, runtime, or registry dependencies.
 - **Frame control.** FPS / frame-time / 1%-low HUD instrumentation, plus
   Performance presets (Max FPS, Balanced, Looks) with optional frame-rate
-  targets (60, 120, 144, 180, 240 FPS) and Horizon upscaling controls.
-- **Native UI.** Everything is drawn in-game on the HUD batch with a baked
-  Inter atlas — no external overlay, no web view.
+  targets (60, 120, 144, 180, 240 FPS), Horizon upscaling controls, and
+  GPU / scene culling, chunk-smoothing and low-latency toggles.
+- **Native UI, EN | RU.** Everything is drawn in-game on the HUD batch
+  with a baked Inter atlas (full English/Russian interface, native
+  Cyrillic/IME typing) — no external overlay, no web view.
 
 ## Features
 
@@ -61,6 +63,9 @@ Design commitments:
   reduced or off
 - Held-item scaling (totem / shield / sword / axe / util)
 - Hitbox styles: vanilla, custom box, eye point, view arrow
+- Motion Blur: subtle reversed-Z depth-reprojection blur while the
+  camera moves (intensity, max blur, samples, min speed; can disable
+  in menus)
 - My Weather: cycle world / clear / rain / thunder on your screen only
 - **Personal builds only:** FreeCam (`F6`) and Media controls
   (play/pause/next/previous/stop keys and a now-playing HUD line via
@@ -68,15 +73,15 @@ Design commitments:
 
 ## Requirements
 
-- Horizon launcher (https://playhorizon.dev) with the Nov 22 update
+- Horizon launcher (https://playhorizon.dev) with the Dec 20 update
   installed: Horizon 26.3, revision
-  `f1bb66f353cf67f2aa4665293fc75c8d91186fc7`.
+  `c666da0ce8ba97d5542e9d321d40f9df10455e29`.
 - Your own Minecraft: Java Edition 26.3, played at least once through the
   official launcher. Horizon prepares its resources from your copy;
   it ships no Minecraft code, textures, or sounds.
 - **Linux filesystems:** the launcher data folder, the game folder, and
   the Redline source folder must be on a supported filesystem (ext4,
-  btrfs, tmpfs, XFS, F2FS, FAT/exFAT). NTFS/FUSE/SMB homes make Nov 22
+  btrfs, tmpfs, XFS, F2FS, FAT/exFAT). NTFS/FUSE/SMB homes make 12-20
   builds fail to launch ("unexpected end of file" from the launcher's
   holder handshake), and a source tree on an NTFS mount fails the
   launcher's executable-bit packaging scan.
@@ -88,7 +93,7 @@ Design commitments:
 
 Redline is built from source on your machine: `native-build` compiles it
 with the launcher's pinned Rust against your instance's exact Horizon
-revision, installs the result as a `native-f1bb66f-<hash>` version, and
+revision, installs the result as a `native-c666da0-<hash>` version, and
 selects it for the instance (the selected instance by default; pass
 `--instance <name>` to choose another).
 
@@ -105,11 +110,11 @@ selects it for the instance (the selected instance by default; pass
    ```
 
    The build output names the installed version
-   (`native-f1bb66f-<hash>` built and selected for its instance).
+   (`native-c666da0-<hash>` built and selected for its instance).
 3. Launch it by version, from the terminal:
 
    ```sh
-   horizon-launcher play --instance horizon --version native-f1bb66f-<hash>
+   horizon-launcher play --instance horizon --version native-c666da0-<hash>
    ```
 
    On launcher 0.2.110 the GUI Play button resolves a native pin to its
@@ -129,11 +134,11 @@ selects it for the instance (the selected instance by default; pass
    ```
 
    As on Linux, the output names the installed
-   `native-f1bb66f-<hash>` version.
+   `native-c666da0-<hash>` version.
 3. Launch it by version:
 
    ```powershell
-   horizon-launcher.exe play --instance horizon --version native-f1bb66f-<hash>
+   horizon-launcher.exe play --instance horizon --version native-c666da0-<hash>
    ```
 
    A desktop shortcut can target `horizon-launcher.exe` with the same
@@ -203,7 +208,7 @@ launcher binary path to the maintainer machine's paths; elsewhere, set
 ## Troubleshooting
 
 - **"Your game is an older Horizon build"** — you launched a different
-  (older) version than the server runs. Launch the Nov 22 native build.
+  (older) version than the server runs. Launch the Dec 20 native build.
 - **"Could not complete game launch: unexpected end of file"** — a
   launcher/game folder is on an unsupported filesystem (NTFS/FUSE/SMB).
   Move both homes to ext4/btrfs/etc. and relaunch.
@@ -214,7 +219,7 @@ launcher binary path to the maintainer machine's paths; elsewhere, set
   exactly this case).
 - **Game launches without Redline** — the GUI Play button on launcher
   0.2.110 resolves a native pin to its clean base. Launch with
-  `horizon-launcher play --instance <instance> --version native-f1bb66f-<hash>`
+  `horizon-launcher play --instance <instance> --version native-c666da0-<hash>`
   instead.
 - **"These mods are not on this server: redline"** — you are running an
   old build with `side = "both"`. Rebuild from this source (≥ 0.5.0 is

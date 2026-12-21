@@ -1,4 +1,5 @@
 pub mod fx_state;
+pub mod motionblur_state;
 pub mod cape_flow_state;
 pub mod hitbox_state;
 pub mod string_state;

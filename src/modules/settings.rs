@@ -164,7 +164,50 @@ pub const SETTINGS_SCHEMA: &[(&str, SettingKind)] = &[
     ("hudOffhandDurX", SettingKind::Pair),
     ("hudOffhandDurY", SettingKind::Pair),
     ("showString", SettingKind::Bool),
+    // Appended last again: interface language (0 = English, 1 = Russian).
+    ("language", SettingKind::Num(0, 1)),
+    // Motion Blur: velocity camera blur knobs. Samples is an index into
+    // the page chips 4/8/12/16.
+    ("motionBlur", SettingKind::Bool),
+    ("motionBlurIntensity", SettingKind::Num(10, 200)),
+    ("motionBlurMax", SettingKind::Num(1, 10)),
+    ("motionBlurSamples", SettingKind::Num(0, 3)),
+    ("motionBlurMinSpeed", SettingKind::Num(0, 20)),
+    ("motionBlurNoGui", SettingKind::Bool),
 ];
+
+/// Pick the string for the active interface language: `ru_s` when
+/// `ru` (i.e. `settings.language == 1`), else `en`. Both branches are
+/// `&'static str` literals at every call site (module titles/hints,
+/// page rows, chip options), so localized UI needs no allocation and
+/// no signature churn — callers pass the language they already have
+/// (usually `s.language == 1` from a `Settings` they hold, or from
+/// `current()` in draw code).
+pub const fn tr<'a>(ru: bool, en: &'a str, ru_s: &'a str) -> &'a str {
+    if ru {
+        ru_s
+    } else {
+        en
+    }
+}
+
+/// Russian plural form for a counted noun: `one` for 1, 21, 31… (but
+/// not 11), `few` for 2–4, 22–24… (but not 12–14), else `many` —
+/// e.g. `plural_ru(n, "модуль", "модуля", "модулей")` →
+/// "1 модуль", "2 модуля", "5 модулей".
+pub const fn plural_ru<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+    // Plain comparisons, not `RangeInclusive::contains`: still not a
+    // stable `const fn` method on this toolchain.
+    let last = n % 10;
+    let last_two = n % 100;
+    if last == 1 && last_two != 11 {
+        one
+    } else if last >= 2 && last <= 4 && !(last_two >= 12 && last_two <= 14) {
+        few
+    } else {
+        many
+    }
+}
 
 /// What Redline keeps for the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -294,6 +337,20 @@ pub struct Settings {
     pub hud_offhand_dur: [u8; 2],
     /// Tint the string texture strong red so it is easy to spot.
     pub show_string: bool,
+    /// Interface language: 0 = English, 1 = Russian.
+    pub language: u8,
+    /// Velocity-based camera motion blur over the world.
+    pub motion_blur: bool,
+    /// Blur strength, in percent.
+    pub motion_blur_intensity: u8,
+    /// Longest smear, in percent of the frame.
+    pub motion_blur_max: u8,
+    /// Tap count index: 0 = 4, 1 = 8, 2 = 12, 3 = 16.
+    pub motion_blur_samples: u8,
+    /// Camera speed below which the pass is skipped entirely.
+    pub motion_blur_min_speed: u8,
+    /// Skip the pass while any screen is over the world.
+    pub motion_blur_no_gui: bool,
 }
 
 impl Default for Settings {
@@ -377,6 +434,13 @@ impl Default for Settings {
             hud_armor_dur: ARMOR_DUR_HUD_HOME,
             hud_offhand_dur: OFFHAND_DUR_HUD_HOME,
             show_string: false,
+            language: 0,
+            motion_blur: false,
+            motion_blur_intensity: 100,
+            motion_blur_max: 4,
+            motion_blur_samples: 1,
+            motion_blur_min_speed: 2,
+            motion_blur_no_gui: true,
         }
     }
 }
@@ -848,6 +912,41 @@ impl Settings {
                         s.show_string = v;
                     }
                 }
+                ("language", SettingKind::Num(0, 1)) => {
+                    if let Some(v) = num(key, 0, 1) {
+                        s.language = v;
+                    }
+                }
+                ("motionBlur", SettingKind::Bool) => {
+                    if let Some(v) = flag(key) {
+                        s.motion_blur = v;
+                    }
+                }
+                ("motionBlurIntensity", SettingKind::Num(10, 200)) => {
+                    if let Some(v) = num(key, 10, 200) {
+                        s.motion_blur_intensity = v;
+                    }
+                }
+                ("motionBlurMax", SettingKind::Num(1, 10)) => {
+                    if let Some(v) = num(key, 1, 10) {
+                        s.motion_blur_max = v;
+                    }
+                }
+                ("motionBlurSamples", SettingKind::Num(0, 3)) => {
+                    if let Some(v) = num(key, 0, 3) {
+                        s.motion_blur_samples = v;
+                    }
+                }
+                ("motionBlurMinSpeed", SettingKind::Num(0, 20)) => {
+                    if let Some(v) = num(key, 0, 20) {
+                        s.motion_blur_min_speed = v;
+                    }
+                }
+                ("motionBlurNoGui", SettingKind::Bool) => {
+                    if let Some(v) = flag(key) {
+                        s.motion_blur_no_gui = v;
+                    }
+                }
                 _ => unreachable!("SETTINGS_SCHEMA key {key:?} has no field arm"),
             }
         }
@@ -946,6 +1045,13 @@ impl Settings {
                     "hudOffhandDurX" => self.hud_offhand_dur[0].to_string(),
                     "hudOffhandDurY" => self.hud_offhand_dur[1].to_string(),
                     "showString" => f(self.show_string),
+                    "language" => self.language.to_string(),
+                    "motionBlur" => f(self.motion_blur),
+                    "motionBlurIntensity" => self.motion_blur_intensity.to_string(),
+                    "motionBlurMax" => self.motion_blur_max.to_string(),
+                    "motionBlurSamples" => self.motion_blur_samples.to_string(),
+                    "motionBlurMinSpeed" => self.motion_blur_min_speed.to_string(),
+                    "motionBlurNoGui" => f(self.motion_blur_no_gui),
                     _ => unreachable!("SETTINGS_SCHEMA key {key:?} has no field arm"),
                 };
                 (key, value)

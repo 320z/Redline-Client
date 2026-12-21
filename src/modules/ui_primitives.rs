@@ -5,17 +5,17 @@
 
 use super::redline::fontdata;
 use super::redline::{BAR_OFF, BAR_ON, THUMB, piece};
-use super::redline_theme::SHEET;
+use super::redline_theme::{INK_ARGB, INK_DIM_ARGB, INK_FAINT_ARGB, SHEET};
 
 // Cooked at S texels per GUI pixel. This module is the single home of `S`
 // and the `*_AT` sheet positions: `redline.rs` imports them from here to
 // build the sheet, so the two cannot drift apart.
 pub(super) const S: f32 = fontdata::ATLAS_SCALE;
 
-// Where each painted mask sits in the sheet.
+// Where each painted mask sits in the sheet. S0 is a single strip
+// painted white once; the Body/Dim/Faint faces below all sample it
+// and differ only by their ARGB tint (see `Face::tint`).
 pub(super) const BODY_AT: (u16, u16) = fontdata::S0_AT;
-pub(super) const DIM_AT: (u16, u16) = fontdata::S0_DIM_AT;
-pub(super) const FAINT_AT: (u16, u16) = fontdata::S0_FAINT_AT;
 pub(super) const LABEL_AT: (u16, u16) = fontdata::S1_AT;
 pub(super) const TITLE_AT: (u16, u16) = fontdata::S2_AT;
 pub(super) const SCRIPT_AT: (u16, u16) = fontdata::S3_AT;
@@ -27,14 +27,41 @@ pub struct Face {
     set: u8,
     bx: u16,
     by: u16,
+    /// ARGB multiply applied to every glyph of this face on top of
+    /// the strip's baked ink. S0's strip is baked pure white, so the
+    /// three S0 faces are one strip distinguished only by this tint
+    /// (the old DIM/FAINT strip copies). S1/S2 are baked in their
+    /// ink (INK_DIM/INK) and S3 in white, so their tint is opaque
+    /// white and a caller's tint multiplies the baked ink directly,
+    /// exactly as before Option A.
+    tint: u32,
 }
 
-pub const F_BODY: Face = Face { set: 0, bx: BODY_AT.0, by: BODY_AT.1 };
-pub const F_DIM: Face = Face { set: 0, bx: DIM_AT.0, by: DIM_AT.1 };
-pub const F_FAINT: Face = Face { set: 0, bx: FAINT_AT.0, by: FAINT_AT.1 };
-pub const F_LABEL: Face = Face { set: 1, bx: LABEL_AT.0, by: LABEL_AT.1 };
-pub const F_TITLE: Face = Face { set: 2, bx: TITLE_AT.0, by: TITLE_AT.1 };
-pub const F_SCRIPT: Face = Face { set: 3, bx: SCRIPT_AT.0, by: SCRIPT_AT.1 };
+pub const F_BODY: Face = Face { set: 0, bx: BODY_AT.0, by: BODY_AT.1, tint: INK_ARGB };
+pub const F_DIM: Face = Face { set: 0, bx: BODY_AT.0, by: BODY_AT.1, tint: INK_DIM_ARGB };
+pub const F_FAINT: Face = Face { set: 0, bx: BODY_AT.0, by: BODY_AT.1, tint: INK_FAINT_ARGB };
+pub const F_LABEL: Face = Face { set: 1, bx: LABEL_AT.0, by: LABEL_AT.1, tint: 0xFFFF_FFFF };
+pub const F_TITLE: Face = Face { set: 2, bx: TITLE_AT.0, by: TITLE_AT.1, tint: 0xFFFF_FFFF };
+pub const F_SCRIPT: Face = Face { set: 3, bx: SCRIPT_AT.0, by: SCRIPT_AT.1, tint: 0xFFFF_FFFF };
+
+/// Per-channel ARGB multiply with rounding (`(a * b + 127) / 255`):
+/// how a face tint and a caller tint compose into the single tint
+/// `native_sprite` takes.
+fn mul_tint(a: u32, b: u32) -> u32 {
+    let ch = |shift: u32| -> u32 {
+        (((a >> shift) & 0xFF) * ((b >> shift) & 0xFF) + 127) / 255
+    };
+    (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+/// The tint a draw of `face` actually uses: the face tint, multiplied
+/// by the caller's tint when it supplies one.
+fn face_tint(face: Face, tint: Option<u32>) -> u32 {
+    match tint {
+        Some(t) => mul_tint(face.tint, t),
+        None => face.tint,
+    }
+}
 
 struct Glyph {
     x: u16,
@@ -47,19 +74,20 @@ struct Glyph {
 }
 
 fn glyph(set: u8, ch: char) -> Option<Glyph> {
-    let rows: &[(u8, u16, u16, u8, u8, u16, i16, i16)] = match set {
+    let rows: &[(u16, u16, u16, u8, u8, u16, i16, i16)] = match set {
         0 => &fontdata::S0_GLYPHS[..],
         1 => &fontdata::S1_GLYPHS[..],
         2 => &fontdata::S2_GLYPHS[..],
         _ => &fontdata::S3_GLYPHS[..],
     };
-    let code = ch as u32;
-    if code > 127 {
-        return None;
-    }
+    // Tables are sorted ascending by code point (the generator emits
+    // them that way), so lookup is a binary search. Code points past
+    // U+FFFF cannot be in any table and miss cleanly.
+    let code = u16::try_from(ch as u32).ok()?;
     // The table is in atlas texels; everything below draws in GUI pixels.
-    rows.iter()
-        .find(|r| u32::from(r.0) == code)
+    rows.binary_search_by_key(&code, |r| r.0)
+        .ok()
+        .map(|i| &rows[i])
         .map(|r| Glyph {
             x: r.1,
             y: r.2,
@@ -93,7 +121,7 @@ pub fn tracked_width(face: Face, text: &str, tracking: f32) -> f32 {
 /// `text` with `tracking` GUI px added after each glyph's advance
 /// (between glyphs only); glyph origins snap to the 0.5 grid exactly
 /// as `text` does, tracking included before the snap. Colour comes
-/// from the face's baked strip, like `text`.
+/// from the face's tint over its baked strip, like `text`.
 pub(super) fn text_tracked(
     game: &crate::game::Game<'_>,
     batch: &mut crate::hud::HudBatch,
@@ -124,7 +152,7 @@ pub(super) fn text_tracked(
                     g.h * S,
                 ],
                 [snap(pen + g.dx), snap(baseline + g.dy), g.w, g.h],
-                None,
+                Some(face.tint),
             );
         }
         pen += g.adv;
@@ -147,10 +175,10 @@ pub(super) fn text(
 }
 
 /// `text` with every glyph multiplied by `tint` (`0xAARRGGBB`, as
-/// `native_sprite` takes it; alpha included). Tinting is a multiply over
-/// the face's baked ink, so it reads best over the bright faces: e.g.
-/// `F_BODY` tinted `SOFT_CORAL_TINT` gives a soft coral-white, while the
-/// same tint over `F_DIM`/`F_LABEL` goes muddy and dark.
+/// `native_sprite` takes it; alpha included), composed with the
+/// face's own tint (see `face_tint`): on the white S0 strip the
+/// result is face-tint × caller-tint, on S1/S2 the baked ink × tint,
+/// so it reads best over the bright faces.
 pub(super) fn text_t(
     game: &crate::game::Game<'_>,
     batch: &mut crate::hud::HudBatch,
@@ -199,7 +227,7 @@ pub(super) fn draw_glyph_fit(
             w,
             h,
         ],
-        tint,
+        Some(face_tint(face, tint)),
     );
 }
 
@@ -212,6 +240,7 @@ fn text_impl(
     baseline: f32,
     tint: Option<u32>,
 ) -> f32 {
+    let tint = Some(face_tint(face, tint));
     let mut pen = x;
     for ch in text.chars() {
         let Some(g) = glyph(face.set, ch) else {

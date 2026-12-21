@@ -2,6 +2,31 @@
 
 All notable changes to Redline are recorded here.
 
+## [0.6.0] - 2026-12-21
+
+English/Russian interface, Motion Blur, and the Horizon 12-20 port on
+top of 0.5.1.
+
+### Added
+
+- **Full English / Russian UI.** `EN | RU` header pill switches the
+  whole interface; the Inter atlas gained Cyrillic + Russian
+  typographic punctuation, waypoint/media/welcome text is UTF-8 safe,
+  and text fields accept native Cyrillic/IME keyboard input
+  (`screen_char_typed`).
+- **Motion Blur module.** Reversed-Z depth-reprojection WGSL velocity
+  pass with Intensity / Max Blur / Samples / Min Speed controls and
+  Disable-in-Menus; depth retention is moving-gated so idle frames
+  pay nothing.
+- **Horizon 12-20 compatibility.** Repinned to Dec 20 (`c666da0`,
+  wgpu 31); updated `loading-bg` and hitbox hooks.
+- **Performance & stutter fixes.** GPU Culling, Scene Culling, Chunk
+  Smoothing and Low Latency rows in the Performance page; crisp
+  presets (Hidden leaves, forced GPU culling on Balanced/Max FPS,
+  unbudgeted chunk streaming); hot-path caching (cape sprites,
+  `perf_auto` pushes, menu visibility); map explore slice tightened
+  to 350 µs so it never hitches a frame.
+
 ## [0.5.1] - 2026-12-15
 
 Pages, menu polish and map/cape work on top of 0.5.0.

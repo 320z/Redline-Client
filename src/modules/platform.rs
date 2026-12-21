@@ -11,7 +11,7 @@ use super::redline::{
     active_modules,
 };
 use super::redline_maplogic::MapView;
-use super::redline_settings::Settings;
+use super::redline_settings::{Settings, tr};
 use super::redline_theme::{IMAGE_UPLOAD_H, IMAGE_W, ROWS_PER_MODULE};
 
 /// The hitbox colours, in the order the chips list them.
@@ -216,6 +216,12 @@ pub(super) struct State {
     pub(super) cape: Option<crate::game::redline_cape::Frames>,
     pub(super) cape_names: Vec<String>,
     pub(super) cape_key: Option<u8>,
+    /// Registration cache for `register_cape_sprites`: atlas dims,
+    /// base-rect bits, frame dims, count and cape key as last
+    /// registered. A hit skips the per-frame origins clone and
+    /// sprite inserts entirely; any atlas reload or cape change
+    /// changes the key and re-registers.
+    pub(super) cape_sprites_key: Option<(u32, u32, [u32; 4], u32, u32, usize, Option<u8>)>,
     pub(super) cape_reload: bool,
     cape_since: Option<std::time::Instant>,
     cape_worn: bool,
@@ -422,6 +428,10 @@ pub(super) struct Auto {
     pub(super) factor: f32,
     pub(super) frames: u32,
     pub(super) since: Option<std::time::Instant>,
+    /// Last `(scale_bits, antialias, taa, upscale_bits, sharpness)`
+    /// actually pushed via `set_world_post`; unchanged values skip
+    /// the per-frame setter churn entirely.
+    pub(super) pushed: Option<(u32, bool, bool, u32, u32)>,
 }
 
 impl Default for Auto {
@@ -430,6 +440,7 @@ impl Default for Auto {
             factor: 1.0,
             frames: 0,
             since: None,
+            pushed: None,
         }
     }
 }
@@ -442,6 +453,10 @@ pub(super) enum Perf {
     Upscale(usize),
     FrameGen(bool),
     Entities(usize),
+    GpuCulling(u8),
+    SceneCulling(u8),
+    ChunkSmoothing(bool),
+    LowLatency(bool),
 }
 
 impl Default for State {
@@ -475,6 +490,7 @@ impl Default for State {
             cape: None,
             cape_names: Vec::new(),
             cape_key: None,
+            cape_sprites_key: None,
             cape_reload: false,
             cape_since: None,
             cape_worn: false,
@@ -811,6 +827,25 @@ pub(super) fn sync_fx(s: &Settings) {
     );
 }
 
+/// Publish the Motion Blur knobs for the world-drawn pass. The pass
+/// lives spliced into the render crate, so the knobs cross as atomics
+/// rather than a call, like the effect strengths. `gui_open` is any
+/// screen over the world, computed by the caller: `playing()` drops
+/// under every vanilla screen (pause, inventory, chat…) and the mod's
+/// own screen reports through `mod_screen` — the same pair the HUD's
+/// `gui_hidden` test uses in `hud_logic`.
+pub(super) fn sync_motionblur(s: &Settings, gui_open: bool) {
+    mod_redline_next::motionblur_state::set(
+        s.motion_blur,
+        s.motion_blur_no_gui,
+        gui_open,
+        s.motion_blur_intensity,
+        s.motion_blur_max,
+        s.motion_blur_samples,
+        s.motion_blur_min_speed,
+    );
+}
+
 /// Publish the Show String toggle for the tint hooks in `lib.rs`. The
 /// hooks live in the mod crate, so the toggle crosses as an atomic rather
 /// than a call, like the effect strengths and the hitbox style.
@@ -913,6 +948,49 @@ fn register_cape_sprites(game: &mut crate::game::Game<'_>, count: usize) {
     if aw <= 0.0 || ah <= 0.0 {
         return;
     }
+    // Registration cache: with atlas, cape and count unchanged the
+    // sprites already point at the right slots, so the origins clone
+    // and per-frame inserts below can be skipped entirely. An atlas
+    // reload (dims/base change) or a different cape misses the key.
+    let (cape_key, frame_w_key, frame_h_key) = STATE.with_borrow(|st| {
+        (
+            st.cape_key,
+            st.cape.as_ref().map_or(
+                crate::game::redline_cape::FRAME_W as u32,
+                |frames| frames.frame_w as u32,
+            ),
+            st.cape.as_ref().map_or(
+                crate::game::redline_cape::FRAME_H as u32,
+                |frames| frames.frame_h as u32,
+            ),
+        )
+    });
+    let cache_key = (
+        aw as u32,
+        ah as u32,
+        [
+            base.u0.to_bits(),
+            base.v0.to_bits(),
+            base.u1.to_bits(),
+            base.v1.to_bits(),
+        ],
+        frame_w_key,
+        frame_h_key,
+        count,
+        cape_key,
+    );
+    // Sentinel: a sprite-map reload at identical dims/UVs (our key
+    // alone cannot see it) must re-register, so a hit also requires
+    // cape sprite 0 to still be present.
+    if STATE.with_borrow(|st| st.cape_sprites_key.as_ref() == Some(&cache_key))
+        && game
+            .gui
+            .atlas
+            .sprites
+            .contains_key(&format!("{CAPE_SPRITE}0"))
+    {
+        return;
+    }
     // The uploaded mod-image slot is only IMAGE_UPLOAD_H rows tall, so
     // sprite UVs divide by that, not the full sheet height: the
     // recorded origins are absolute sheet texels inside the uploaded
@@ -968,6 +1046,7 @@ fn register_cape_sprites(game: &mut crate::game::Game<'_>, count: usize) {
             },
         );
     }
+    STATE.with_borrow_mut(|st| st.cape_sprites_key = Some(cache_key));
 }
 
 /// Load the selected picture when it changes, then put its current frame on
@@ -990,7 +1069,7 @@ pub(super) fn cape_frame(game: &mut crate::game::Game<'_>, s: &Settings) {
             st.cape_import_rx = None;
             match result {
                 Ok(name) => {
-                    st.cape_import_status = Some(format!("Imported {name}"));
+                    st.cape_import_status = Some(format!("{}: {name}", tr(s.language == 1, "Imported", "Импортировано")));
                     st.cape_import_want = Some(name);
                     st.cape_reload = true;
                 }
@@ -1002,7 +1081,7 @@ pub(super) fn cape_frame(game: &mut crate::game::Game<'_>, s: &Settings) {
             // result line is already showing.
             st.cape_import_rx = None;
             if st.cape_import_status.is_none() {
-                st.cape_import_status = Some("download failed".to_owned());
+                st.cape_import_status = Some(tr(s.language == 1, "download failed", "не удалось скачать").to_owned());
             }
         }
     });
@@ -1112,15 +1191,15 @@ pub(super) fn cape_frame(game: &mut crate::game::Game<'_>, s: &Settings) {
 
 /// Why `url` cannot be imported, as a line for the Cape page — or `None`
 /// when it is fit to hand to the download thread.
-fn cape_import_url_error(url: &str) -> Option<String> {
+fn cape_import_url_error(url: &str, ru: bool) -> Option<String> {
     if url.is_empty() {
-        Some("enter an image URL".to_owned())
+        Some(tr(ru, "enter an image URL", "введите URL изображения").to_owned())
     } else if url.chars().count() > 2048 {
-        Some("URL too long".to_owned())
+        Some(tr(ru, "URL too long", "URL слишком длинный").to_owned())
     } else if !url.starts_with("http://") && !url.starts_with("https://") {
-        Some("URL must start with http:// or https://".to_owned())
+        Some(tr(ru, "URL must start with http:// or https://", "URL должен начинаться с http:// или https://").to_owned())
     } else if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        Some("URL contains spaces or control characters".to_owned())
+        Some(tr(ru, "URL contains spaces or control characters", "URL содержит пробелы или управляющие символы").to_owned())
     } else {
         None
     }
@@ -1176,7 +1255,8 @@ pub(super) fn cape_import_paste() {
 /// the fetch itself runs off-thread and `cape_frame` picks the result up.
 pub(super) fn cape_import_start(game: &crate::game::Game<'_>) {
     let url = STATE.with_borrow(|st| st.cape_import_url.trim().to_owned());
-    if let Some(err) = cape_import_url_error(&url) {
+    let ru = current().language == 1;
+    if let Some(err) = cape_import_url_error(&url, ru) {
         STATE.with_borrow_mut(|st| st.cape_import_status = Some(err));
         return;
     }
@@ -1186,14 +1266,15 @@ pub(super) fn cape_import_start(game: &crate::game::Game<'_>) {
     let worker = std::thread::Builder::new()
         .name("redline-capeimp".to_owned())
         .spawn(move || {
-            let _ = tx.send(cape_import_run(&url, &dir, &data_dir));
+            let _ = tx.send(cape_import_run(&url, &dir, &data_dir, ru));
         });
+    let failed = tr(ru, "could not start download", "не удалось начать загрузку").to_owned();
     STATE.with_borrow_mut(|st| {
         st.cape_import_status = None;
         st.cape_import_rx = match worker {
             Ok(_) => Some(rx),
             Err(_) => {
-                st.cape_import_status = Some("could not start download".to_owned());
+                st.cape_import_status = Some(failed.clone());
                 None
             }
         };
@@ -1274,7 +1355,7 @@ fn page_image_url(page_url: &str, html: &str) -> Option<String> {
 
 /// Download `url` to `out` with curl (8 MiB cap, no shell). Every failure
 /// — curl missing, non-2xx (`-f`), timeout, oversize — is one message.
-fn curl_download(url: &str, out: &std::path::Path) -> Result<(), String> {
+fn curl_download(url: &str, out: &std::path::Path, ru: bool) -> Result<(), String> {
     let output = std::process::Command::new("curl")
         .args([
             "-L",
@@ -1289,11 +1370,11 @@ fn curl_download(url: &str, out: &std::path::Path) -> Result<(), String> {
         .arg(out)
         .arg(url)
         .output()
-        .map_err(|_| "download failed".to_owned())?;
+        .map_err(|_| tr(ru, "download failed", "не удалось скачать").to_owned())?;
     if output.status.success() {
         Ok(())
     } else {
-        Err("download failed".to_owned())
+        Err(tr(ru, "download failed", "не удалось скачать").to_owned())
     }
 }
 
@@ -1444,9 +1525,10 @@ fn cape_import_run(
     url: &str,
     dir: &std::path::Path,
     data_dir: &std::path::Path,
+    ru: bool,
 ) -> Result<String, String> {
     let mut log = ImportLog::new(data_dir, url);
-    let result = cape_import_attempt(url, dir, &mut log);
+    let result = cape_import_attempt(url, dir, &mut log, ru);
     match &result {
         Ok(name) => log.note(format!("saved-as={name}")),
         Err(err) => log.note(format!("fail={err}")),
@@ -1460,9 +1542,10 @@ fn cape_import_attempt(
     url: &str,
     dir: &std::path::Path,
     log: &mut ImportLog,
+    ru: bool,
 ) -> Result<String, String> {
     if std::fs::create_dir_all(dir).is_err() {
-        return Err("capes folder unavailable".to_owned());
+        return Err(tr(ru, "capes folder unavailable", "папка с плащами недоступна").to_owned());
     }
     let image_url = if is_direct_image_url(url) {
         log.note(format!("direct={url}"));
@@ -1481,9 +1564,9 @@ fn cape_import_attempt(
             ])
             .arg(url)
             .output()
-            .map_err(|_| "download failed".to_owned())?;
+            .map_err(|_| tr(ru, "download failed", "не удалось скачать").to_owned())?;
         if !output.status.success() {
-            return Err("download failed".to_owned());
+            return Err(tr(ru, "download failed", "не удалось скачать").to_owned());
         }
         let html = String::from_utf8_lossy(&output.stdout);
         match page_image_url(url, &html) {
@@ -1491,14 +1574,14 @@ fn cape_import_attempt(
             // is a scene/preview render whose cape plane must be warped
             // straight, never saved flat — so every page URL goes
             // through preview extraction.
-            Some(og) => return cape_preview_extract(url, &og, &html, dir, log),
-            None => return Err("no image found at that link".to_owned()),
+            Some(og) => return cape_preview_extract(url, &og, &html, dir, log, ru),
+            None => return Err(tr(ru, "no image found at that link", "по этой ссылке изображение не найдено").to_owned()),
         }
     };
 
     let tmp = dir.join(".import-tmp");
     let _ = std::fs::remove_file(&tmp);
-    if let Err(err) = curl_download(&image_url, &tmp) {
+    if let Err(err) = curl_download(&image_url, &tmp, ru) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err);
     }
@@ -1506,9 +1589,9 @@ fn cape_import_attempt(
         let _ = std::fs::remove_file(&tmp);
         return Err(
             if url_path_lower(&image_url).ends_with(".webp") {
-                "not a GIF/PNG image (WebP unsupported)".to_owned()
+                tr(ru, "not a GIF/PNG image (WebP unsupported)", "не изображение GIF/PNG (WebP не поддерживается)").to_owned()
             } else {
-                "not an image".to_owned()
+                tr(ru, "not an image", "это не изображение").to_owned()
             },
         );
     };
@@ -1518,7 +1601,7 @@ fn cape_import_attempt(
     let candidate = cape_import_unique_name(dir, &name, ext);
     if std::fs::rename(&tmp, dir.join(&candidate)).is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return Err("could not save cape picture".to_owned());
+        return Err(tr(ru, "could not save cape picture", "не удалось сохранить изображение плаща").to_owned());
     }
     Ok(candidate)
 }
@@ -1805,9 +1888,10 @@ fn preview_save_warp(
     tmp: &std::path::Path,
     warped: &(u32, u32, Vec<u8>),
     log: &mut ImportLog,
+    ru: bool,
 ) -> Result<String, String> {
     let png = encode_png_rgba(warped.0, warped.1, &warped.2);
-    preview_write_warp(product_url, dir, tmp, &png, warped.0, warped.1, log)
+    preview_write_warp(product_url, dir, tmp, &png, warped.0, warped.1, log, ru)
 }
 
 /// Encode warped frames as an APNG (same `<slug>-preview.png` name —
@@ -1822,10 +1906,11 @@ fn preview_save_warp_apng(
     frames: &[(u32, u32, Vec<u8>)],
     delays_ms: &[u32],
     log: &mut ImportLog,
+    ru: bool,
 ) -> Result<String, String> {
     let png = encode_apng_rgba(frames, delays_ms);
     let (w, h) = frames.first().map(|f| (f.0, f.1)).unwrap_or((0, 0));
-    let name = preview_write_warp(product_url, dir, tmp, &png, w, h, log)?;
+    let name = preview_write_warp(product_url, dir, tmp, &png, w, h, log, ru)?;
     let total_ms: u32 = delays_ms.iter().sum();
     let fps = if total_ms > 0 {
         frames.len() as f64 * 1000.0 / f64::from(total_ms)
@@ -1851,6 +1936,7 @@ fn preview_write_warp(
     w: u32,
     h: u32,
     log: &mut ImportLog,
+    ru: bool,
 ) -> Result<String, String> {
     let name = cape_import_unique_name(
         dir,
@@ -1859,7 +1945,7 @@ fn preview_write_warp(
     );
     if std::fs::write(tmp, png).is_err() || std::fs::rename(tmp, dir.join(&name)).is_err() {
         let _ = std::fs::remove_file(tmp);
-        return Err("could not save cape picture".to_owned());
+        return Err(tr(ru, "could not save cape picture", "не удалось сохранить изображение плаща").to_owned());
     }
     log.note(format!("saved={name} {w}x{h}"));
     Ok(name)
@@ -2218,6 +2304,7 @@ fn preview_direct_cloak(
     product_url: &str,
     dir: &std::path::Path,
     log: &mut ImportLog,
+    ru: bool,
 ) -> Result<Option<String>, String> {
     let Some(cloak) = lunar_cloak_texture(html, log) else {
         log.note("cloak=none");
@@ -2230,7 +2317,7 @@ fn preview_direct_cloak(
     let meta_url = format!("{LUNAR_TEXTURE_CDN}/{}", cloak.meta);
     let sheet_url = format!("{LUNAR_TEXTURE_CDN}/{}.png", cloak.texture);
     let _ = std::fs::remove_file(&meta_tmp);
-    if curl_download(&meta_url, &meta_tmp).is_err() {
+    if curl_download(&meta_url, &meta_tmp, ru).is_err() {
         log.note("cloak-meta=download-failed");
         let _ = std::fs::remove_file(&meta_tmp);
         return Ok(None);
@@ -2253,7 +2340,7 @@ fn preview_direct_cloak(
         meta.frame_w, meta.frame_h, meta.frametime, delay_ms
     ));
     let _ = std::fs::remove_file(&sheet_tmp);
-    if curl_download(&sheet_url, &sheet_tmp).is_err() {
+    if curl_download(&sheet_url, &sheet_tmp, ru).is_err() {
         log.note("cloak-sheet=download-failed");
         let _ = std::fs::remove_file(&sheet_tmp);
         return Ok(None);
@@ -2294,9 +2381,9 @@ fn preview_direct_cloak(
     let saved = match frames.split_first() {
         Some((only, [])) => {
             log.note("anim=1");
-            preview_save_warp(product_url, dir, &tmp, only, log)
+            preview_save_warp(product_url, dir, &tmp, only, log, ru)
         }
-        _ => preview_save_warp_apng(product_url, dir, &tmp, &frames, &delays, log),
+        _ => preview_save_warp_apng(product_url, dir, &tmp, &frames, &delays, log, ru),
     };
     match saved {
         Ok(name) => Ok(Some(name)),
@@ -2335,6 +2422,7 @@ fn preview_og_asset(
     product_url: &str,
     dir: &std::path::Path,
     log: &mut ImportLog,
+    ru: bool,
 ) -> Result<Option<String>, String> {
     let tmp = dir.join(".import-tmp");
     // Download/probe the raw asset URL, never a CDN transform of it
@@ -2349,7 +2437,7 @@ fn preview_og_asset(
         let mp4 = dir.join(".import-tmp.mp4");
         let png_tmp = dir.join(".import-tmp.png");
         let _ = std::fs::remove_file(&mp4);
-        if curl_download(&og_raw, &mp4).is_err() {
+        if curl_download(&og_raw, &mp4, ru).is_err() {
             log.note("mp4=download-failed");
             return Ok(None);
         }
@@ -2485,7 +2573,7 @@ fn preview_og_asset(
             let (frames, delays): (Vec<(u32, u32, Vec<u8>)>, Vec<u32>) =
                 kept.into_iter().unzip();
             result =
-                preview_save_warp_apng(product_url, dir, &tmp, &frames, &delays, log).map(Some);
+                preview_save_warp_apng(product_url, dir, &tmp, &frames, &delays, log, ru).map(Some);
         } else if let Some((warped, _)) = kept.into_iter().next() {
             // One distinct frame: the plain PNG it always was. Say why
             // it is not animated when later frames were actually
@@ -2493,7 +2581,7 @@ fn preview_og_asset(
             if compared {
                 log.note("anim=static (source frames identical)");
             }
-            result = preview_save_warp(product_url, dir, &tmp, &warped, log).map(Some);
+            result = preview_save_warp(product_url, dir, &tmp, &warped, log, ru).map(Some);
         }
         let _ = std::fs::remove_file(&mp4);
         let _ = std::fs::remove_file(&png_tmp);
@@ -2507,7 +2595,7 @@ fn preview_og_asset(
     }
     if is_direct_image_url(&og_raw) {
         let _ = std::fs::remove_file(&tmp);
-        if curl_download(&og_raw, &tmp).is_err() {
+        if curl_download(&og_raw, &tmp, ru).is_err() {
             log.note("still=download-failed");
             return Ok(None);
         }
@@ -2516,7 +2604,7 @@ fn preview_og_asset(
             return Ok(None);
         };
         return match preview_try_warp(&data, log) {
-            Some(warped) => preview_save_warp(product_url, dir, &tmp, &warped, log).map(Some),
+            Some(warped) => preview_save_warp(product_url, dir, &tmp, &warped, log, ru).map(Some),
             None => Ok(None),
         };
     }
@@ -2546,18 +2634,19 @@ fn cape_preview_extract(
     html: &str,
     dir: &std::path::Path,
     log: &mut ImportLog,
+    ru: bool,
 ) -> Result<String, String> {
-    if let Some(name) = preview_direct_cloak(html, product_url, dir, log)? {
+    if let Some(name) = preview_direct_cloak(html, product_url, dir, log, ru)? {
         return Ok(name);
     }
-    if let Some(name) = preview_og_asset(og_image, product_url, dir, log)? {
+    if let Some(name) = preview_og_asset(og_image, product_url, dir, log, ru)? {
         return Ok(name);
     }
     let tmp = dir.join(".import-tmp");
     for candidate in cape_preview_candidates(html) {
         log.note(format!("cand={candidate}"));
         let _ = std::fs::remove_file(&tmp);
-        if curl_download(&candidate, &tmp).is_err() {
+        if curl_download(&candidate, &tmp, ru).is_err() {
             log.note("download=failed");
             continue;
         }
@@ -2568,10 +2657,10 @@ fn cape_preview_extract(
         let Some(warped) = preview_try_warp(&data, log) else {
             continue;
         };
-        return preview_save_warp(product_url, dir, &tmp, &warped, log);
+        return preview_save_warp(product_url, dir, &tmp, &warped, log, ru);
     }
     let _ = std::fs::remove_file(&tmp);
-    Err("no usable preview still with a cape plane found".to_owned())
+    Err(tr(ru, "no usable preview still with a cape plane found", "не найден подходящий кадр для превью плаща").to_owned())
 }
 
 /// One plane-detection attempt: mask, extremes, inset corners, area
@@ -3053,13 +3142,15 @@ pub(super) fn wearing_elytra(m: &crate::mobs::Mob) -> bool {
         .is_some_and(|stack| &*stack.item == "minecraft:elytra")
 }
 
-/// A title or artist made safe for the baked atlas: ASCII printable only
-/// (anything else becomes `?`), trimmed, and capped so one line of HUD
-/// text stays one line.
+/// A title or artist made safe for the baked atlas: printable Unicode
+/// only (control characters become `?`), trimmed, and capped at 48
+/// chars so one line of HUD text stays one line. Non-Latin titles
+/// (e.g. Cyrillic) survive intact — glyphs the atlas lacks render as
+/// the usual blank advance, never mojibake.
 fn sanitize_media(text: &str) -> String {
     let cleaned: String = text
         .chars()
-        .map(|ch| if (' '..='~').contains(&ch) { ch } else { '?' })
+        .map(|ch| if ch.is_control() { '?' } else { ch })
         .collect();
     cleaned.trim().chars().take(48).collect()
 }

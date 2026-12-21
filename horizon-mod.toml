@@ -1,7 +1,7 @@
 id = "redline"
 name = "Redline"
-version = "0.5.1"
-description = "A 16-module client shell: fullbright, clean hitboxes, toggle sprint, an FPS page, animated capes with Lunar shop import, a minimap and full-screen map with waypoints and layer slider, Edit-HUD, durability readouts, menu wallpaper backgrounds, media controls and freecam in personal builds."
+version = "0.6.0"
+description = "A 17-module client shell: fullbright, clean hitboxes, toggle sprint, an FPS page, animated capes with Lunar shop import, a minimap and full-screen map with waypoints and layer slider, Edit-HUD, durability readouts, menu wallpaper backgrounds, media controls and freecam in personal builds."
 authors = []
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
 api = "0.2"
@@ -11,7 +11,7 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "f1bb66f353cf67f2aa4665293fc75c8d91186fc7"
+horizon = "c666da0ce8ba97d5542e9d321d40f9df10455e29"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
 
 # --- Redline port (Nov 22): support modules ---
@@ -157,9 +157,10 @@ bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, 
 [[native.mixin]]
 id = "loading-bg"
 target = "horizon_client::game::screen_backgrounds::Game<'_>::draw_level_loading_background"
-kind = "RETURN"
+kind = "HEAD"
+cancellable = true
 helper = "src/mixins/loading_bg.rs"
-bindings = [{ name = "value", ty = "()", value = "$value" }, { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "batch" }, { name = "reason", ty = "crate::game::redline::LoadingReason", value = "reason" }]
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "batch", ty = "&mut crate::hud::HudBatch", value = "batch" }, { name = "reason", ty = "crate::game::redline::LoadingReason", value = "reason" }]
 
 [[native.mixin]]
 id = "nametag"
@@ -225,6 +226,13 @@ helper = "src/mixins/title_key.rs"
 bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }, { name = "key", ty = "&str", value = "key" }, { name = "repeat", ty = "bool", value = "repeat" }, { name = "modifiers", ty = "u32", value = "modifiers" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
 
 [[native.mixin]]
+id = "char-typed"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_char_typed_pre"
+kind = "HEAD"
+helper = "src/mixins/char_typed.rs"
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "screen", ty = "&::mod_api::ScreenView<'_>", value = "screen" }, { name = "c", ty = "char", value = "c" }, { name = "modifiers", ty = "u32", value = "modifiers" }, { name = "field", ty = "&mut Option<::mod_api::client::widgets::TextEdit>", value = "field" }, { name = "canceled", ty = "&mut bool", value = "&mut *canceled" }]
+
+[[native.mixin]]
 id = "hitbox-entry"
 target = "horizon_client::game::debug_keys::Game<'_>::debug_entry"
 kind = "RETURN"
@@ -235,9 +243,9 @@ bindings = [{ name = "value", ty = "bool", value = "$value" }, { name = "path", 
 id = "hitbox-box"
 target = "horizon_client::game::debug_keys::Game<'_>::debug_gizmos"
 kind = "OVERWRITE"
-fingerprint = "abb0c71fb38ad68060f9b82bf0b7793b90415ace950a83dc2948b11065a9b98b"
+fingerprint = "73511eb49dd0a3ec9d934bfbc920d5ec20e16048f8ec96df343586a6c1c92d79"
 helper = "src/mixins/hitbox.rs"
-bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "alpha", ty = "f32", value = "alpha" }, { name = "camera", ty = "[f64; 3]", value = "camera" }]
+bindings = [{ name = "game", ty = "&crate::game::Game<'_>", value = "&*self" }, { name = "alpha", ty = "f32", value = "alpha" }, { name = "camera", ty = "[f64; 3]", value = "camera" }, { name = "show_entity_hitboxes", ty = "bool", value = "show_entity_hitboxes" }]
 
 [[native.mixin]]
 id = "cape-entities"
@@ -290,6 +298,20 @@ ordinal = 0
 require = 1
 helper = "src/mixins/fullbright.rs"
 bindings = [{ name = "game", ty = "&mut Game<'_>", value = "$receiver" }, { name = "operation", ty = "impl FnOnce(&mut Game<'_>) -> ()", value = "$operation" }]
+
+[[native.mixin]]
+id = "motion-blur-needs"
+target = "horizon_mod_render::render::render_needs"
+kind = "HEAD"
+helper = "src/mixins/motion_blur_needs.rs"
+bindings = [{ name = "needs", ty = "&mut RenderNeeds", value = "needs" }]
+
+[[native.mixin]]
+id = "motion-blur"
+target = "horizon_mod_render::render::world_drawn"
+kind = "HEAD"
+helper = "src/mixins/motion_blur.rs"
+bindings = [{ name = "world", ty = "&mut WorldDrawn<'_>", value = "world" }]
 
 # TODO (deferred): mods (Options>Mods registration).
 

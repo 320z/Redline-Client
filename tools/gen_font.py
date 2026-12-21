@@ -20,20 +20,22 @@ GreatVibes TTF.
 Faces (em size in atlas texels; S = 2 texels per GUI pixel, heights quoted
 for the 'H' cap, texels -> GUI px):
   S0  Body + Caption/dim/faint   Inter Medium         24   cap 17 -> 8.5
-        (was Montserrat Medium 26, cap 19 -> 9.5. Inter packs to 55
-        texels at 24, padded +1 blank row to the exact 56 below)
+        (EN+RU pack at 24 is exactly 77 texels; one strip, painted
+        white at runtime and tinted per face — see STRIP_PAD_H below)
   S1  Label                      Inter SemiBold       20   cap 14 -> 7.0
-        (was Montserrat SemiBold 21, cap 15 -> 7.5; packs to exactly 47)
+        (EN+RU pack at 20 is exactly 62 texels)
   S2  Title                      Inter SemiBold       31   cap 22 -> 11.0
-        (was Montserrat SemiBold 35, cap 25 -> 12.5. Inter packs to
-        70 texels at 31, padded +3 blank rows to the exact 73 below)
+        (EN+RU pack at 31 is exactly 122 texels)
   S3  Script wordmark            frozen Great Vibes masks, unchanged
 
-Strip heights are FROZEN at S0 56 / S1 47 / S2 73 (STRIP_PAD_H below):
-every downstream strip offset, WORDMARK_AT (926) and the cape free
-rects anchor to them, so a face whose natural pack height lands short
-is padded with blank rows to the frozen height instead of shifting
-the sheet. A pack taller than its frozen height is a hard error.
+Strip heights are FROZEN at the EN+RU measurements S0 77 / S1 62 /
+S2 122 (STRIP_PAD_H below; updated for the single-S0 EN+RU layout):
+every downstream strip offset and WORDMARK_AT anchor to them, so a
+face whose natural pack height lands short is padded with blank rows
+to the frozen height instead of shifting the sheet. A pack taller
+than its frozen height is a hard error. Rows 0..563 (shapes and both
+icon strips) are unchanged by the EN+RU update, so the cape free
+rects anchored there are unaffected.
 
 Glyph rows are (code, x, y, w, h, adv4, dx, dy): x/y/w/h/dx/dy in atlas
 texels, adv4 is the advance in quarter texels, dy is from the baseline
@@ -132,9 +134,23 @@ FACES = [
 
 # Frozen strip heights (texel rows). build() pads a shorter pack with
 # blank rows to its frozen height; a taller pack fails loudly, since
-# downstream *_AT offsets, WORDMARK_AT and the cape rects anchor here.
-STRIP_PAD_H = {"S0": 56, "S1": 47, "S2": 73}
-CODES = range(32, 127)  # ASCII 32..126, as before
+# downstream *_AT offsets and WORDMARK_AT anchor here. Updated for
+# EN+RU (Checkpoint 1, Option A): S0 is now ONE strip (painted white,
+# tinted per face at runtime) instead of three baked tint copies, and
+# S0/S1/S2 carry Latin + Cyrillic + Russian punctuation, so the exact
+# EN+RU pack heights are locked here. Shapes/icons above S0_AT and
+# the cape free rects anchored there are unchanged.
+STRIP_PAD_H = {"S0": 77, "S1": 62, "S2": 122}
+# ASCII 32..126 + Russian Cyrillic (А-Я U+0410..U+042F, а-я
+# U+0430..U+044F, Ё U+0401, ё U+0451) + Russian punctuation
+# (« » – — … № “ ”). Sorted ascending by code point: the runtime
+# glyph lookup binary-searches the emitted tables.
+CODES = sorted(
+    list(range(32, 127))
+    + list(range(0x410, 0x430))
+    + list(range(0x430, 0x450))
+    + [0x401, 0x451, 0xAB, 0xBB, 0x2013, 0x2014, 0x2026, 0x2116, 0x201C, 0x201D]
+)
 
 # Great Vibes wordmark glyphs ("Redline" + space), frozen alpha masks
 # extracted from the pre-task-4 fontdata.rs S3 strip (1024x64 at S3_OFF).
@@ -153,7 +169,7 @@ FROZEN_SCRIPT_GLYPHS = [
 
 
 def render_face(font_file, size):
-    """[(code, w, h, adv4, dx, dy, alpha)] for codes 32..126."""
+    """[(code, w, h, adv4, dx, dy, alpha)] for every code in CODES."""
     font = ImageFont.truetype(str(ASSETS / font_file), size)
     ascent, _descent = font.getmetrics()
     out = []
@@ -449,8 +465,15 @@ def icon_back(pen):
     pen.line([(14.8, 4.8), (7.8, 12), (14.8, 19.2)])
 
 
-def icon_chevron_right(pen):
-    pen.line([(9.2, 4.8), (16.2, 12), (9.2, 19.2)])
+def icon_motion_blur(pen):
+    # Motion Blur: a solid-rimmed orb on the right trailing three
+    # staggered horizontal speed lines to the left. Reads instantly
+    # at 12-16px (distinct from the chevron trails of Toggle Sprint,
+    # which point right and sit centre-frame).
+    pen.circle(16.6, 12.0, 5.2)
+    pen.line([(3.4, 7.4), (9.8, 7.4)])
+    pen.line([(2.4, 12.0), (10.4, 12.0)])
+    pen.line([(4.4, 16.6), (9.8, 16.6)])
 
 
 def icon_fps(pen):
@@ -626,7 +649,7 @@ ICONS = [
     ("search", icon_search),                # 4  search field (chrome)
     ("close", icon_close),                  # 5
     ("back", icon_back),                    # 6  chevron-left
-    ("chevron-right", icon_chevron_right),  # 7  (unused yet)
+    ("motion-blur", icon_motion_blur),      # 7  Motion Blur (orb + speed trails; was unused chevron-right)
     ("fps", icon_fps),                      # 8  FPS (frame-time graph)
     ("chestplate", icon_chestplate),        # 9  Durability (segmented bar)
     ("sun", icon_sun),                      # 10 Fullbright
@@ -693,21 +716,25 @@ def build():
     ico_at = shapes_bottom + 8
     ico_dim_at = ico_at + ICON_H + 2
     heights = {name: h for name, _r, _s, h in faces}
+    # S0 is a single strip since Option A: the runtime paints it
+    # white once and applies the Body/Dim/Faint colours as ARGB
+    # tints, so there are no S0_DIM_AT / S0_FAINT_AT slots any more.
+    # s0_at itself is unchanged (564): shapes and both icon strips
+    # above it — and the cape free rects anchored at ICO_AT — are
+    # untouched, and the freed rows are absorbed by the taller
+    # EN+RU S0/S1/S2 packs below.
     s0_at = ico_dim_at + ICON_H + 8
-    s0_dim_at = s0_at + heights["S0"] + 2
-    s0_faint_at = s0_dim_at + heights["S0"] + 2
-    s1_at = s0_faint_at + heights["S0"] + 2
+    s1_at = s0_at + heights["S0"] + 2
     s2_at = s1_at + heights["S1"] + 2
     s3_at = s2_at + heights["S2"] + 2
-    # No gap before the wordmark strip: at 96 texels it must end exactly
-    # at the cape strip (926 + 98 = 1024) — the strips' own 1-texel
-    # padding rows keep the neighbours apart.
+    # No gap before the wordmark strip: the strips' own 1-texel
+    # padding rows keep the neighbours apart. EN+RU ends at
+    # 895 + 98 = 993, leaving 31 spare rows under the 1024 cap.
     wordmark_at = s3_at + heights["S3"]
     assert wordmark_at + wm_h <= 1024, "atlas overflow above the cape strip"
 
     ats = {
-        "S0_AT": (0, s0_at), "S0_DIM_AT": (0, s0_dim_at),
-        "S0_FAINT_AT": (0, s0_faint_at), "S1_AT": (0, s1_at),
+        "S0_AT": (0, s0_at), "S1_AT": (0, s1_at),
         "S2_AT": (0, s2_at), "S3_AT": (0, s3_at),
     }
     strips = [ico_strip] + [s for _n, _r, s, _h in faces] + [wm_strip]
@@ -743,15 +770,10 @@ def build():
                   f"    pub const {name}_H: u16 = {height};",
                   f"    pub const {name}_OFF: u32 = {off};",
                   f"    pub const {name}_LEN: u32 = {ATLAS_W * height};"]
-        if name == "S0":
-            for key in ("S0_AT", "S0_DIM_AT", "S0_FAINT_AT"):
-                lines.append(
-                    f"    pub const {key}: (u16, u16) = (0, {ats[key][1]});")
-        else:
-            lines.append(
-                f"    pub const {name}_AT: (u16, u16) = (0, {ats[name + '_AT'][1]});")
         lines.append(
-            f"    pub static {name}_GLYPHS: [(u8, u16, u16, u8, u8, u16, i16, i16); {len(rows)}] = [")
+            f"    pub const {name}_AT: (u16, u16) = (0, {ats[name + '_AT'][1]});")
+        lines.append(
+            f"    pub static {name}_GLYPHS: [(u16, u16, u16, u8, u8, u16, i16, i16); {len(rows)}] = [")
         lines += glyph_rows_text(rows)
         lines.append("    ];")
 
@@ -814,13 +836,13 @@ def contact_sheet(path, info):
     sheet = sheet.resize((sheet.width * 3, sheet.height * 3), Image.NEAREST)
     bg = Image.new("RGB", sheet.size, "white")
     bg.paste(Image.eval(sheet, lambda v: 255 - v), (0, 0))
-    sample = Image.new("L", (900, 320), 255)
+    sample = Image.new("L", (1500, 320), 255)
     y = 8
     for name, rows, strip_bytes, height in info["faces"]:
         by_code = {r[0]: r for r in rows}
         x = 8
         baseline = y + 62
-        for ch in "Redline-FX 109":
+        for ch in "Redline-FX 109 ЁёАаЯя«»—…№“”":
             row = by_code.get(ord(ch))
             if row is None or row[3] == 0:
                 adv = row[5] / 4 if row else 10

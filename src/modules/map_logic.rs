@@ -4,9 +4,10 @@
 // with a file attribute, and a `//!` doc comment is one.
 
 use super::redline::{
-    CHIP, CHIP_ON, ID, I_CLOSE, I_GEAR, THUMB, View, inside, overlaps, piece, target_fps, world_key,
+    CHIP, CHIP_ON, ID, I_CLOSE, I_GEAR, THUMB, View, inside, overlaps, piece, world_key,
 };
 use super::redline_platform::{STATE, current, ease};
+use super::redline_settings::tr;
 use super::redline_ui::*;
 use super::redline_waypoints::{marker_color, marker_shape, sync_waypoints};
 
@@ -23,8 +24,10 @@ pub(super) const MAP_ZOOM_START: f32 = 2.0;
 /// `C` recenter chip): the Follow toggle, the layer slider track, and the
 /// selected-layer label. Drawing and hit-testing share `map_layout`.
 const LAYER_SLIDER_W: f32 = 120.0;
-const LAYER_FOLLOW_W: f32 = 58.0;
-const LAYER_LABEL_W: f32 = 68.0;
+// Sized for the Russian labels in F_LABEL: "Следование" is 61.5px and
+// "Поверхность" 66.1px, so both chips keep ~12px padding per side.
+const LAYER_FOLLOW_W: f32 = 88.0;
+const LAYER_LABEL_W: f32 = 90.0;
 const LAYER_ROW_H: f32 = 22.0;
 /// Knob travel inset inside the slider chip, on both ends.
 const LAYER_SLIDER_PAD: f32 = 10.0;
@@ -143,7 +146,7 @@ fn nearest_layer_index(layers: &[Layer], want: Layer) -> usize {
 /// Slider label for a layer: `Surface`, or the underground head `Y -30`.
 fn layer_label(layer: Layer) -> String {
     match layer {
-        Layer::Surface => "Surface".to_owned(),
+        Layer::Surface => tr(current().language == 1, "Surface", "Поверхность").to_owned(),
         Layer::Below(head) => format!("Y {head}"),
     }
 }
@@ -2315,23 +2318,15 @@ pub(super) fn map_explore(game: &mut crate::game::Game<'_>) {
         // join, teleport, fresh ground) always run below.
         let already = map.last_explore_at == Some((chunk, scan_layer));
         if !(map.minimap.settled() && already) {
-            // Frame-budget-aware slice: at a >=120 FPS target (or
-            // unthrottled) background scanning gets 0.4ms slices
-            // capped at 0.5ms per tick, so it can never stack a 2ms
-            // spike on Horizon's paced chunk uploads while moving;
-            // slower targets keep the fuller slice and fill promptly.
-            let tight = target_fps(current().perf_target).map_or(true, |t| t >= 120);
-            let (slice, cap) = if tight {
-                (
-                    std::time::Duration::from_micros(400),
-                    std::time::Duration::from_micros(500),
-                )
-            } else {
-                (
-                    std::time::Duration::from_micros(1500),
-                    std::time::Duration::from_millis(2),
-                )
-            };
+            // One tight slice for every target: 350 µs per 400 ms
+            // tick, so the walk can never stack a periodic 2 ms
+            // hitch on Horizon's paced chunk uploads while moving.
+            // Exploration fills a little slower on a cold map, spread
+            // smoothly across ticks instead of in visible bursts.
+            let (slice, cap) = (
+                std::time::Duration::from_micros(350),
+                std::time::Duration::from_micros(350),
+            );
             let radius = game.settings.render_distance.max(2).min(24);
             let started = std::time::Instant::now();
             loop {
@@ -2557,14 +2552,14 @@ pub(super) fn draw_map(
             }
             marker_shape(game, batch, wp, at, 6.0, marker_color(wp, 0.95));
             let name = if wp.name.is_empty() {
-                "Waypoint".to_owned()
+                tr(current().language == 1, "Waypoint", "Метка").to_owned()
             } else {
                 wp.name.clone()
             };
             let dist = ((f64::from(wp.x) + 0.5 - player.x).powi(2)
                 + (f64::from(wp.z) + 0.5 - player.z).powi(2))
             .sqrt();
-            labels.push((format!("{name}  {dist:.0}m"), at, 0.95));
+            labels.push((format!("{name}  {dist:.0}{}", tr(current().language == 1, "m", " м")), at, 0.95));
         }
 
         // The player: a soft view cone and a crisp navigation arrow. It moves
@@ -2667,7 +2662,7 @@ pub(super) fn draw_map(
                 )
             })
             .map(|name| pretty_biome(&name))
-            .unwrap_or_else(|| "Unknown".to_owned());
+            .unwrap_or_else(|| tr(current().language == 1, "Unknown", "Неизвестно").to_owned());
         let chip_w = text_width(F_TITLE, &coords)
             .max(text_width(F_LABEL, &biome))
             + 24.0;
@@ -2703,7 +2698,7 @@ pub(super) fn draw_map(
     );
     chip_text(game, batch, F_TITLE, "C", l.recenter);
     let zoom = format!("{zoom_now:.3}x");
-    let zoom_w = text_width(F_FAINT, "ZOOM") + 8.0 + text_width(F_BODY, &zoom);
+    let zoom_w = text_width(F_FAINT, tr(current().language == 1, "ZOOM", "ЗУМ")) + 8.0 + text_width(F_BODY, &zoom);
     let zoom_chip = [
         width - 14.0 - zoom_w - 20.0,
         l.recenter[1] - 34.0,
@@ -2716,7 +2711,7 @@ pub(super) fn draw_map(
         game,
         batch,
         F_FAINT,
-        "ZOOM",
+        tr(current().language == 1, "ZOOM", "ЗУМ"),
         zoom_chip[0] + 10.0,
         zoom_y,
     );
@@ -2725,7 +2720,7 @@ pub(super) fn draw_map(
         batch,
         F_BODY,
         &zoom,
-        zoom_chip[0] + 10.0 + text_width(F_FAINT, "ZOOM") + 8.0,
+        zoom_chip[0] + 10.0 + text_width(F_FAINT, tr(current().language == 1, "ZOOM", "ЗУМ")) + 8.0,
         zoom_y,
     );
 
@@ -2760,7 +2755,7 @@ pub(super) fn draw_map(
             7.0,
             l.layer_follow,
         );
-        chip_text(game, batch, F_LABEL, "Follow", l.layer_follow);
+        chip_text(game, batch, F_LABEL, tr(current().language == 1, "Follow", "Следование"), l.layer_follow);
         if !available.is_empty() {
             let hot_slider = inside(l.layer_slider, mouse);
             nine_slice(
@@ -2801,7 +2796,7 @@ pub(super) fn draw_map(
     }
 
     // The hint, bottom-left, on its own chip so it never sits on the terrain.
-    let hint = "Wheel zoom   ·   Drag to pan   ·   Right-click adds a waypoint";
+    let hint = tr(current().language == 1, "Wheel zoom | Drag to pan | Right-click adds a waypoint", "Колесо — зум | перетаскивайте для панорамы | правый клик — метка");
     let hint_w = text_width(F_FAINT, hint);
     let hint_chip = [14.0, height - 14.0 - 22.0, hint_w + 20.0, 22.0];
     // The chip sprite is glassy; a dark fill behind it keeps the faint text
@@ -2822,6 +2817,7 @@ pub(super) fn draw_map(
     // ducking into the map inside its 3.4s window used to show it.
     if let Some((line, _)) = STATE.with_borrow(|st| st.toast.clone())
         && line != "Tip: click the grid icon to pick a wallpaper photo"
+        && line != "Совет: нажмите значок сетки, чтобы выбрать фото"
     {
         let toast_w = text_width(F_LABEL, &line);
         // Not the hint bar's rect, but the same bottom-left bar stack

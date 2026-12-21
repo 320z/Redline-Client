@@ -8,7 +8,7 @@ use super::redline::{
     BADGE, BAR_OFF, ID, WP_COLORS, WP_DEATH_COLOR, WP_SYMBOLS, overlaps, push_waypoint, world_key,
 };
 use super::redline_platform::{STATE, Waypoint, Waypoints, current, ensure};
-use super::redline_settings::Settings;
+use super::redline_settings::{Settings, tr};
 use super::redline_ui::*;
 
 fn waypoint_path(game: &crate::game::Game<'_>, key: &str) -> std::path::PathBuf {
@@ -142,10 +142,13 @@ fn add_death_waypoint(game: &crate::game::Game<'_>, at: [f64; 3]) {
         at[1].floor() as i32,
         at[2].floor() as i32,
     );
+    let ru = current().language == 1;
+    let death_name = tr(ru, "Death", "Смерть").to_owned();
+    let death_toast = tr(ru, "Death waypoint added", "Метка смерти добавлена").to_owned();
     STATE.with_borrow_mut(|st| {
         let wp = Waypoint {
             id: st.wps.next_id,
-            name: "Death".to_owned(),
+            name: death_name.clone(),
             x,
             y,
             z,
@@ -156,7 +159,7 @@ fn add_death_waypoint(game: &crate::game::Game<'_>, at: [f64; 3]) {
         };
         st.wps.next_id += 1;
         push_waypoint(st, wp);
-        st.toast = Some(("Death waypoint added".to_owned(), 3.0));
+        st.toast = Some((death_toast.clone(), 3.0));
     });
     save_waypoints(game);
 }
@@ -1001,6 +1004,7 @@ pub(super) fn draw_waypoint_markers(
         });
     sync_waypoints(game);
     let items = STATE.with_borrow(|st| st.wps.items.clone());
+    let ru = current().language == 1;
     if items.is_empty() {
         return;
     }
@@ -1034,16 +1038,16 @@ pub(super) fn draw_waypoint_markers(
             continue;
         }
         let name = if wp.name.is_empty() {
-            "Waypoint".to_owned()
+            tr(ru, "Waypoint", "Метка").to_owned()
         } else {
             wp.name.clone()
         };
         let distance_text = if distance < 1_000.0 {
-            format!("{distance:.0}m")
+            format!("{distance:.0}{}", tr(ru, "m", " м"))
         } else if distance < 10_000.0 {
-            format!("{:.2} km", distance / 1_000.0)
+            format!("{:.2} {}", distance / 1_000.0, tr(ru, "km", "км"))
         } else {
-            format!("{:.1} km", distance / 1_000.0)
+            format!("{:.1} {}", distance / 1_000.0, tr(ru, "km", "км"))
         };
         let pulse = 0.5 + 0.5 * (time * 2.4 + (wp.id % 19) as f32).sin();
         let color = marker_color(&wp, alpha);

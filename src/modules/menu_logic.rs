@@ -5,17 +5,17 @@
 // with a file attribute, and a `//!` doc comment is one.
 
 use super::redline::{
-    BADGE, BAR_OFF, BAR_ON, CAPE_ACTIONS, CAPE_LUNAR_ACTIONS, CARD, CARD_HOT, CARD_ON, CATEGORIES,
+    BADGE, BAR_OFF, BAR_ON, CAPE_ACTIONS, CAPE_ACTIONS_RU, CAPE_LUNAR_ACTIONS, CAPE_LUNAR_ACTIONS_RU, CARD, CARD_HOT, CARD_ON, CATEGORIES,
     CHIP,
     CHIP_ON, GLASS,
-    ENTITY_NAMES, ENTITY_VALUES, FIELD, HITBOX_COLOR_NAMES, ID, I_BACK,
+    ENTITY_NAMES, ENTITY_VALUES, FIELD, HITBOX_COLOR_NAMES, HITBOX_COLOR_NAMES_RU, ID, I_BACK,
     I_CLOSE, I_GEAR, I_SEARCH, KEYS, KEY_FREECAM, KEY_HITBOX, KEY_MAP, KEY_MEDIA_NEXT,
     KEY_MEDIA_PLAY_PAUSE, KEY_MEDIA_PREV, KEY_MEDIA_STOP, KEY_SPRINT, KEY_WP_ADD, KEY_WP_LIST,
     KEY_WP_SHOW,
-    FREECAM_ENABLED, MEDIA_ENABLED, PRESET_NAMES, SHADOW, TARGET_NAMES, THUMB,
-    UPSCALE_NAMES, VERSION, View,
-    active_modules,
-    WEATHER_NAMES, WP_COLORS, WP_NAME_MAX, WP_SYMBOLS, click_map, inside, piece,
+    FREECAM_ENABLED, MEDIA_ENABLED, PRESET_NAMES, PRESET_NAMES_RU, SHADOW, TARGET_NAMES, THUMB,
+    UPSCALE_NAMES, UPSCALE_NAMES_RU, VERSION, View,
+    TEXT_CHORD_MASK, active_modules,
+    WEATHER_NAMES, WEATHER_NAMES_RU, WP_COLORS, WP_SYMBOLS, WP_SYMBOLS_RU, click_map, inside, piece,
     submit_create, target_fps, Category, Module,
 };
 use super::redline_platform::{
@@ -29,7 +29,7 @@ use super::redline_waypoints::{marker_color, marker_shape, surface_y, sync_waypo
 use super::redline_settings::{
     CAPE_SPEED_MAX, CAPE_SPEED_MIN, FREECAM_SPEED_MAX, FREECAM_SPEED_MIN, FX_MAX, FX_MIN,
     HELD_MAX, HELD_MIN, HITBOX_MAX, HITBOX_MIN,
-    SMALLEST_POP, WP_RANGE_MAX, WP_RANGE_MIN, Settings,
+    SMALLEST_POP, WP_RANGE_MAX, WP_RANGE_MIN, Settings, plural_ru, tr,
 };
 use super::redline_theme::*;
 use super::redline_ui::*;
@@ -73,6 +73,11 @@ struct Layout {
     search: [f32; 4],
     close: [f32; 4],
     edit_hud: [f32; 4],
+    /// The header's EN|RU language pill and its two clickable halves
+    /// (left = EN, right = RU), laid out left of `edit_hud`.
+    lang: [f32; 4],
+    lang_en: [f32; 4],
+    lang_ru: [f32; 4],
     back: [f32; 4],
     pills: Vec<(Category, [f32; 4])>,
     /// The cosmetic page's pill, far right: it is not a filter, so it
@@ -114,15 +119,26 @@ fn panel_rect(width: f32, height: f32) -> [f32; 4] {
     [((width - w) * 0.5).floor(), ((height - h) * 0.5).floor(), w, h]
 }
 
-fn visible(filter: Category, search: &str) -> Vec<Module> {
+fn visible(filter: Category, search: &str, ru: bool) -> Vec<Module> {
     let needle = search.trim().to_lowercase();
     active_modules()
         // Performance lives on its own top-right pill, not in the
-        // grid: excluding it here leaves exactly 15 cards (5 exact
-        // rows of 3) and keeps scroll/footer counts consistent.
+        // grid: excluding it here leaves exactly 16 cards in
+        // personal builds (6 rows of 3, the last holding one) and
+        // keeps scroll/footer counts consistent.
         .filter(|m| *m != Module::Perf)
         .filter(|m| filter == Category::All || m.category() == filter)
-        .filter(|m| needle.is_empty() || m.title().to_lowercase().contains(&needle))
+        // Match the active language's title/hint *and* the other
+        // language's: either script finds every module, whatever
+        // keyboard layout produced the query (case-folding is
+        // Unicode, so `ЗУМ` matches `зум`).
+        .filter(|m| {
+            needle.is_empty()
+                || m.title_tr(ru).to_lowercase().contains(&needle)
+                || m.title_tr(!ru).to_lowercase().contains(&needle)
+                || m.hint_tr(ru).to_lowercase().contains(&needle)
+                || m.hint_tr(!ru).to_lowercase().contains(&needle)
+        })
         .collect()
 }
 
@@ -134,37 +150,65 @@ fn layout(width: f32, height: f32) -> Layout {
 
 fn layout_inner(width: f32, height: f32, ease_dt: Option<f32>) -> Layout {
     let panel = panel_rect(width, height);
-    let (filter, query, page, scroll_display, scroll_target_state) = STATE.with_borrow(|st| {
-        (
-            st.filter,
-            st.search.clone(),
-            st.page,
-            st.menu_scroll_f,
-            st.menu_scroll_target,
-        )
-    });
+    let (filter, query, page, scroll_display, scroll_target_state, language) =
+        STATE.with_borrow(|st| {
+            (
+                st.filter,
+                st.search.clone(),
+                st.page,
+                st.menu_scroll_f,
+                st.menu_scroll_target,
+                st.settings.map_or(0, |s| s.language),
+            )
+        });
+    let ru = language == 1;
 
     // Header controls share one height and sit on the top padding line,
-    // so the wordmark, Edit HUD, search and close all centre on the same
-    // row instead of each landing a pixel or two off.
+    // so the wordmark, language pill, Edit HUD, search and close all
+    // centre on the same row instead of each landing a pixel or two
+    // off. The chain is right-anchored (close, search, Edit HUD, the
+    // EN|RU pill); Edit HUD and both pill halves are measured from
+    // their rendered labels, never fixed widths, so neither language
+    // can overrun its neighbour. On a narrow panel the search field
+    // shrinks toward SEARCH_MIN_W before the chain would reach the
+    // wordmark at the left.
     let close = [
         panel[0] + panel[2] - PAD - HEADER_CONTROL_H,
         panel[1] + PAD,
         HEADER_CONTROL_H,
         HEADER_CONTROL_H,
     ];
+    let edit_label = tr(ru, "Edit HUD", "Панель HUD");
+    // Icon zone (icon at +8, 20px wide, 8px gap) + measured label +
+    // right padding — the text draw offset in `draw_header` is +36.
+    let edit_w = 36.0 + text_width(F_LABEL, edit_label) + 12.0;
+    let lang_en_w = text_width(F_LABEL, "EN") + 16.0;
+    let lang_ru_w = text_width(F_LABEL, "RU") + 16.0;
+    let lang_w = lang_en_w + lang_ru_w;
+    // The wordmark's right edge (script mark + version), mirroring
+    // `draw_header`'s x = panel + PAD + 4 start.
+    let wordmark_end = panel[0] + PAD + 4.0
+        + text_width(F_SCRIPT, "Redline")
+        + GAP
+        + text_width(F_LABEL, VERSION);
+    let mut search_w = SEARCH_W;
+    let mut edit_x = close[0] - GAP - search_w - GAP - edit_w;
+    let mut lang_x = edit_x - GAP - lang_w;
+    if lang_x < wordmark_end + GAP {
+        search_w = (search_w - (wordmark_end + GAP - lang_x)).max(SEARCH_MIN_W);
+        edit_x = close[0] - GAP - search_w - GAP - edit_w;
+        lang_x = edit_x - GAP - lang_w;
+    }
     let search = [
-        close[0] - GAP - SEARCH_W,
+        close[0] - GAP - search_w,
         panel[1] + PAD,
-        SEARCH_W,
+        search_w,
         HEADER_CONTROL_H,
     ];
-    let edit_hud = [
-        search[0] - GAP - EDIT_HUD_W,
-        search[1],
-        EDIT_HUD_W,
-        HEADER_CONTROL_H,
-    ];
+    let edit_hud = [edit_x, search[1], edit_w, HEADER_CONTROL_H];
+    let lang = [lang_x, search[1], lang_w, HEADER_CONTROL_H];
+    let lang_en = [lang_x, search[1], lang_en_w, HEADER_CONTROL_H];
+    let lang_ru = [lang_x + lang_en_w, search[1], lang_ru_w, HEADER_CONTROL_H];
     let body_top = panel[1] + HEADER_H;
     let list_top = body_top + PILL_ZONE_H + GAP;
     // The pills row belongs to the list view. On a module page it is
@@ -195,11 +239,11 @@ fn layout_inner(width: f32, height: f32, ease_dt: Option<f32>) -> Layout {
     let mut pills = Vec::new();
     let mut pill_x = panel[0] + PAD;
     for c in CATEGORIES.iter() {
-        let w = pill_w(c.label());
+        let w = pill_w(c.label(ru));
         pills.push((*c, [pill_x, pills_y, w, PILL_H]));
         pill_x += w + GAP;
     }
-    let cape_w = pill_w(Module::Cape.title());
+    let cape_w = pill_w(Module::Cape.title_tr(ru));
     let cape = [
         panel[0] + panel[2] - PAD - cape_w,
         pills_y,
@@ -208,7 +252,7 @@ fn layout_inner(width: f32, height: f32, ease_dt: Option<f32>) -> Layout {
     ];
     // Performance pill immediately left of Cape, measured the same
     // way, with the standard 8px GAP between them.
-    let perf_w = pill_w(Module::Perf.title());
+    let perf_w = pill_w(Module::Perf.title_tr(ru));
     let perf_pill = [cape[0] - GAP - perf_w, pills_y, perf_w, PILL_H];
     let mut cards = Vec::new();
     let list_x = panel[0] + PAD;
@@ -217,10 +261,13 @@ fn layout_inner(width: f32, height: f32, ease_dt: Option<f32>) -> Layout {
     let list_clip = [list_x, list_top, list_w, avail_h];
     let (mut scroll, mut scroll_target, mut scroll_max, mut list_total, mut list_capacity) =
         (0.0f32, 0.0f32, 0, 0usize, 0);
+    // Computed once per layout: the cards below and the footer's
+    // count both read this instead of re-filtering (and
+    // re-lowercasing every title) more times per frame.
+    let shown = visible(filter, &query, ru);
+    list_total = shown.len();
     if page.is_none() {
         let intro = STATE.with_borrow(|st| st.fx.intro);
-        let shown = visible(filter, &query);
-        list_total = shown.len();
         let count = list_total as i32;
         // Full-height card rows, always: a grid that fits at full
         // height looks exactly as laid out; one that does not scrolls
@@ -304,6 +351,9 @@ fn layout_inner(width: f32, height: f32, ease_dt: Option<f32>) -> Layout {
         search,
         close,
         edit_hud,
+        lang,
+        lang_en,
+        lang_ru,
         back,
         pills,
         cape,
@@ -443,10 +493,11 @@ fn draw_create(
         }
     });
     let form = STATE.with_borrow(|st| st.create.clone());
+    let ru = current().language == 1;
     let title = if form.editing.is_some() {
-        "Edit Waypoint"
+        tr(ru, "Edit Waypoint", "Изменить метку")
     } else {
-        "New Waypoint"
+        tr(ru, "New Waypoint", "Новая метка")
     };
     // Waypoint identity badge beside the title, matching the page
     // headers: dark-coral BADGE + bright pin icon.
@@ -468,11 +519,11 @@ fn draw_create(
         batch,
         F_FAINT,
         if form.at_y.is_some() {
-            "Your position is filled in."
+            tr(ru, "Your position is filled in.", "Ваша позиция уже указана.")
         } else if form.editing.is_some() {
-            "Leave Y blank for surface height."
+            tr(ru, "Leave Y blank for surface height.", "Оставьте Y пустым — будет высота поверхности.")
         } else {
-            "Surface height is filled in automatically."
+            tr(ru, "Surface height is filled in automatically.", "Высота поверхности подставится автоматически.")
         },
         title_x,
         l.panel[1] + 58.0,
@@ -487,20 +538,20 @@ fn draw_create(
     );
     icon_in(game, batch, close_hot, I_CLOSE, l.close);
 
-    text(game, batch, F_LABEL, "Name", l.name[0], l.name[1] - 8.0);
+    text(game, batch, F_LABEL, tr(ru, "Name", "Название"), l.name[0], l.name[1] - 8.0);
     draw_field(
         game,
         batch,
         l.name,
         &form.name,
-        "Waypoint",
+        tr(ru, "Waypoint", "Метка"),
         form.field == Field::Name,
     );
     text(game, batch, F_LABEL, "X", l.x[0], l.x[1] - 8.0);
     text(game, batch, F_LABEL, "Y", l.y[0], l.y[1] - 8.0);
     text(game, batch, F_LABEL, "Z", l.z[0], l.z[1] - 8.0);
     draw_field(game, batch, l.x, &form.x, "0", form.field == Field::X);
-    draw_field(game, batch, l.y, &form.y, "auto", form.field == Field::Y);
+    draw_field(game, batch, l.y, &form.y, tr(ru, "auto", "авто"), form.field == Field::Y);
     draw_field(game, batch, l.z, &form.z, "0", form.field == Field::Z);
 
     // The read-only surface hint under the coordinates, clear of the
@@ -515,22 +566,23 @@ fn draw_create(
             .ok()
             .zip(form.z.trim().parse::<i32>().ok())
             .map(|(x, z)| surface_y(game, x, z));
-        text(game, batch, F_LABEL, "Surface Y", l.x[0], surface_baseline);
+        let surface_label = tr(ru, "Surface Y", "Поверхность Y");
+        text(game, batch, F_LABEL, surface_label, l.x[0], surface_baseline);
         let value = match y {
             Some(y) => y.to_string(),
-            None => "found when you create it".to_owned(),
+            None => tr(ru, "found when you create it", "узнаем при создании").to_owned(),
         };
         text(
             game,
             batch,
             F_FAINT,
             &value,
-            l.x[0] + text_width(F_LABEL, "Surface Y") + 8.0,
+            l.x[0] + text_width(F_LABEL, surface_label) + 8.0,
             surface_baseline,
         );
     }
 
-    text(game, batch, F_LABEL, "Marker", l.beacon[0], l.beacon[1] - 9.0);
+    text(game, batch, F_LABEL, tr(ru, "Marker", "Тип метки"), l.beacon[0], l.beacon[1] - 9.0);
     let mut preview = Waypoint {
         id: 0,
         name: String::new(),
@@ -575,8 +627,8 @@ fn draw_create(
         with_alpha(ACCENT_RICH_ARGB, 0.85),
     );
     for (rect, label, on) in [
-        (l.beacon, "Aurora", form.beacon),
-        (l.block, "Block", !form.beacon),
+        (l.beacon, tr(ru, "Aurora", "Сияние"), form.beacon),
+        (l.block, tr(ru, "Block", "Блок"), !form.beacon),
     ] {
         let face = if on { F_BODY } else { F_FAINT };
         let text_w = text_width(face, label);
@@ -594,7 +646,7 @@ fn draw_create(
         game,
         batch,
         F_LABEL,
-        "Colour",
+        tr(ru, "Colour", "Цвет"),
         l.panel[0] + CREATE_PAD,
         l.panel[1] + 282.0 * l.scale,
     );
@@ -629,10 +681,11 @@ fn draw_create(
         game,
         batch,
         F_LABEL,
-        "Symbol",
+        tr(ru, "Symbol", "Символ"),
         l.panel[0] + CREATE_PAD,
         l.panel[1] + 330.0 * l.scale,
     );
+    let symbols = if ru { &WP_SYMBOLS_RU } else { &WP_SYMBOLS };
     preview.symbol = form.symbol;
     for (i, rect) in l.symbols.iter().enumerate() {
         let on = usize::from(form.symbol) == i;
@@ -664,22 +717,22 @@ fn draw_create(
         // the selection, so "Diamond" no longer swaps size (and spills)
         // when it becomes the selected symbol.
         let label_face = if on { F_BODY } else { F_LABEL };
-        let label_w = text_width(label_face, WP_SYMBOLS[i]);
+        let label_w = text_width(label_face, symbols[i]);
         text(
             game,
             batch,
             label_face,
-            WP_SYMBOLS[i],
+            symbols[i],
             rect[0] + (rect[2] - label_w) * 0.5,
             rect[1] + 37.0,
         );
     }
 
     for (rect, label, hot, primary) in [
-        (l.cancel, "Cancel", inside(l.cancel, mouse), false),
+        (l.cancel, tr(ru, "Cancel", "Отмена"), inside(l.cancel, mouse), false),
         (
             l.create,
-            if form.editing.is_some() { "Save" } else { "Create" },
+            if form.editing.is_some() { tr(ru, "Save", "Сохранить") } else { tr(ru, "Create", "Создать") },
             inside(l.create, mouse),
             true,
         ),
@@ -780,8 +833,9 @@ fn typed_char(name: &str, numeric: bool, modifiers: u32) -> Option<char> {
     if chars.next().is_some() {
         return None;
     }
-    // Key events carry physical key names ("a"), never characters, so
-    // case comes from the GLFW modifier bits the hook passes through:
+    // Predicate for press-claiming in `create_key` (insertion is the
+    // char hook's). Key events carry physical key names ("a"), never
+    // characters, so case comes from the GLFW modifier bits:
     // Shift (1) XOR CapsLock (16) uppercases letters (digits unchanged).
     let upper = ((modifiers & 1) != 0) ^ ((modifiers & 16) != 0);
     if numeric {
@@ -846,33 +900,16 @@ pub(super) fn create_key(
             st.create.field != Field::Name,
         )
     });
-    let Some(ch) = typed_char(name, numeric, modifiers) else {
+    // Characters are inserted by the char-typed hook (`char_typed`
+    // in redline.rs); claiming the press here only keeps module
+    // keys from seeing a keystroke meant for this form. Chords
+    // (Ctrl/Alt/Super) stay unclaimed, as shortcuts, not text.
+    // Numeric fields also claim the period key: coordinates carry
+    // fractions, and the char hook accepts '.' there.
+    if modifiers & TEXT_CHORD_MASK != 0 {
         return false;
-    };
-    STATE.with_borrow_mut(|st| match field {
-        Field::Name => {
-            if st.create.name.chars().count() < WP_NAME_MAX {
-                st.create.name.push(ch);
-            }
-        }
-        Field::X => {
-            if st.create.x.chars().count() < 8 {
-                st.create.x.push(ch);
-            }
-        }
-        Field::Y => {
-            if st.create.y.chars().count() < 8 {
-                st.create.y.push(ch);
-            }
-        }
-        Field::Z => {
-            if st.create.z.chars().count() < 8 {
-                st.create.z.push(ch);
-            }
-        }
-        Field::CapeImport => {}
-    });
-    true
+    }
+    typed_char(name, numeric, modifiers).is_some() || (numeric && name == "period")
 }
 
 struct ManageLayout {
@@ -958,9 +995,14 @@ fn draw_manage(
         badge_rect[0] + 5.0,
         badge_rect[1] + 5.0,
     );
+    let ru = current().language == 1;
     let title_x = l.panel[0] + MANAGE_PAD + 40.0;
-    text(game, batch, F_TITLE, "Waypoints", title_x, l.panel[1] + 38.0);
-    let count = format!("{} saved", items.len());
+    text(game, batch, F_TITLE, tr(ru, "Waypoints", "Метки"), title_x, l.panel[1] + 38.0);
+    let count = if ru {
+        format!("{} {}", items.len(), plural_ru(items.len(), "метка", "метки", "меток"))
+    } else {
+        format!("{} saved", items.len())
+    };
     text(game, batch, F_FAINT, &count, title_x, l.panel[1] + 58.0);
 
     let close_hot = inside(l.close, mouse);
@@ -1000,18 +1042,18 @@ fn draw_manage(
             game,
             batch,
             F_DIM,
-            "No waypoints yet",
-            cx - text_width(F_DIM, "No waypoints yet") * 0.5,
+            tr(ru, "No waypoints yet", "Меток пока нет"),
+            cx - text_width(F_DIM, tr(ru, "No waypoints yet", "Меток пока нет")) * 0.5,
             cy + 42.0,
         );
         text(
             game,
             batch,
             F_FAINT,
-            "Press New, or right-click the map to mark a spot.",
+            tr(ru, "Press New, or right-click the map to mark a spot.", "Нажмите «Новая» или правый клик по карте."),
             cx - text_width(
                 F_FAINT,
-                "Press New, or right-click the map to mark a spot.",
+                tr(ru, "Press New, or right-click the map to mark a spot.", "Нажмите «Новая» или правый клик по карте."),
             ) * 0.5,
             cy + 60.0,
         );
@@ -1071,7 +1113,7 @@ fn draw_manage(
             marker_color(wp, if on || hv > 0.5 { 1.0 } else { 0.82 }),
         );
         let name = if wp.name.is_empty() {
-            "Waypoint"
+            tr(ru, "Waypoint", "Метка")
         } else {
             &wp.name
         };
@@ -1087,7 +1129,7 @@ fn draw_manage(
             pos_right - text_width(F_FAINT, &coords),
             rect[1] + rect[3] * 0.62,
         );
-        let kind = if wp.beacon { "Aurora" } else { "Block" };
+        let kind = if wp.beacon { tr(ru, "Aurora", "Сияние") } else { tr(ru, "Block", "Блок") };
         text(
             game,
             batch,
@@ -1099,10 +1141,10 @@ fn draw_manage(
     }
 
     for (rect, label, hot, enabled, primary) in [
-        (l.new, "New", inside(l.new, mouse), true, true),
-        (l.edit, "Edit", inside(l.edit, mouse), selected.is_some(), false),
-        (l.delete, "Delete", inside(l.delete, mouse), selected.is_some(), false),
-        (l.back, "Map", inside(l.back, mouse), true, false),
+        (l.new, tr(ru, "New", "Новая"), inside(l.new, mouse), true, true),
+        (l.edit, tr(ru, "Edit", "Изменить"), inside(l.edit, mouse), selected.is_some(), false),
+        (l.delete, tr(ru, "Delete", "Удалить"), inside(l.delete, mouse), selected.is_some(), false),
+        (l.back, tr(ru, "Map", "Карта"), inside(l.back, mouse), true, false),
     ] {
         if primary {
             // Coral primary, matching Create: BAR_OFF base with
@@ -1148,9 +1190,9 @@ fn draw_manage(
         batch,
         F_FAINT,
         if selected.is_some() {
-            "Delete removes the selected waypoint."
+            tr(ru, "Delete removes the selected waypoint.", "Удаление убирает выбранную метку.")
         } else {
-            "Select a row to edit or delete it."
+            tr(ru, "Select a row to edit or delete it.", "Выберите строку, чтобы изменить или удалить.")
         },
         l.panel[0] + MANAGE_PAD,
         l.new[1] - 12.0,
@@ -1382,10 +1424,33 @@ fn draw_header(
         game,
         batch,
         F_LABEL,
-        "Edit HUD",
+        tr(current().language == 1, "Edit HUD", "Панель HUD"),
         l.edit_hud[0] + 36.0,
         l.edit_hud[1] + HEADER_CONTROL_H * 0.5 + 4.0,
     );
+
+    // The EN|RU language pill: language-neutral labels, both halves
+    // always readable, the active half lit. Clicking a half switches
+    // `settings.language` (see `click`); every draw reads `current()`
+    // afresh, so the switch lands on the next frame.
+    let ru = current().language == 1;
+    nine_slice(game, batch, CHIP, 7.0, l.lang);
+    let active = if ru { l.lang_ru } else { l.lang_en };
+    nine_slice(
+        game,
+        batch,
+        CHIP_ON,
+        5.0,
+        [active[0] + 2.0, active[1] + 2.0, active[2] - 4.0, active[3] - 4.0],
+    );
+    for (half, label, is_active) in [(l.lang_en, "EN", !ru), (l.lang_ru, "RU", ru)] {
+        let face = if is_active || inside(half, mouse) {
+            F_BODY
+        } else {
+            F_DIM
+        };
+        chip_text(game, batch, face, label, half);
+    }
 
     // Search field. A query in it is an applied filter, so the field
     // takes the lit chip fill and the accent caret; empty, it rests.
@@ -1410,9 +1475,22 @@ fn draw_header(
     let text_x = l.search[0] + 36.0;
     let baseline = l.search[1] + HEADER_CONTROL_H * 0.5 + 4.0;
     if empty {
-        text(game, batch, F_FAINT, "Search", text_x, baseline);
+        text(game, batch, F_FAINT, tr(ru, "Search", "Поиск"), text_x, baseline);
     } else {
-        let end = text_x + text(game, batch, F_BODY, &search, text_x, baseline);
+        // Show the query's tail: the field is narrow (and shrinks on
+        // narrow panels), the caret sits at the end, so keep the end
+        // visible and drop characters from the front — by char
+        // boundaries only — until the shown text fits the field.
+        let avail_w = l.search[2] - 36.0 - 12.0;
+        let mut shown = search.as_str();
+        while !shown.is_empty() && text_width(F_BODY, shown) > avail_w {
+            shown = &shown[shown
+                .char_indices()
+                .nth(1)
+                .map(|(i, _)| i)
+                .unwrap_or(shown.len())..];
+        }
+        let end = text_x + text(game, batch, F_BODY, shown, text_x, baseline);
         if (time * 1.8) % 1.0 < 0.55 {
             game.native_fill(batch, [end + 2.0, baseline - 10.0, 1.0, 12.0], ACCENT_ARGB);
         }
@@ -1512,11 +1590,12 @@ fn draw_pills(
     // Labels centre in the full pill, active or not, so no pill ever
     // reads off-centre; the sliding highlight fill + bottom accent
     // bar carry the selection.
+    let ru = current().language == 1;
     for (i, (category, rect)) in l.pills.iter().enumerate() {
         let active = *category == filter
             && page != Some(Module::Cape)
             && page != Some(Module::Perf);
-        let label = category.label();
+        let label = category.label(ru);
         let label_w = text_width(F_BODY, label);
         text(
             game,
@@ -1528,7 +1607,7 @@ fn draw_pills(
         );
     }
     let cape_active = page == Some(Module::Cape);
-    let cape_label = Module::Cape.title();
+    let cape_label = Module::Cape.title_tr(ru);
     let cape_label_w = text_width(F_BODY, cape_label);
     text(
         game,
@@ -1539,7 +1618,7 @@ fn draw_pills(
         l.cape[1] + l.cape[3] * 0.5 + 4.0,
     );
     let perf_active = page == Some(Module::Perf);
-    let perf_label = Module::Perf.title();
+    let perf_label = Module::Perf.title_tr(ru);
     let perf_label_w = text_width(F_BODY, perf_label);
     text(
         game,
@@ -1565,7 +1644,7 @@ fn card_value(module: Module, on: bool, settings: &Settings) -> Option<String> {
         Module::DecreasedFx => Some(format!("{}%", settings.fx_fire)),
         Module::Perf => target_fps(settings.perf_target).map(|fps| format!("{fps} fps")),
         Module::Weather => {
-            Some(WEATHER_NAMES[usize::from(settings.weather).min(3)].to_owned())
+            Some((if settings.language == 1 { WEATHER_NAMES_RU } else { WEATHER_NAMES })[usize::from(settings.weather).min(3)].to_owned())
         }
         _ => None,
     }
@@ -1597,7 +1676,7 @@ fn draw_grid(
         let cx = (list_left + list_right) * 0.5;
         let cy = l.panel[1] + HEADER_H
             + (l.panel[3] - HEADER_H - FOOTER_H) * 0.5;
-        let line = "No modules match";
+        let line = tr(settings.language == 1, "No modules match", "Ничего не найдено");
         text(
             game,
             batch,
@@ -1606,7 +1685,7 @@ fn draw_grid(
             snap(cx - text_width(F_DIM, line) * 0.5),
             cy,
         );
-        let line = "Try a different search.";
+        let line = tr(settings.language == 1, "Try a different search.", "Попробуйте другой запрос.");
         text(
             game,
             batch,
@@ -1724,7 +1803,7 @@ fn draw_grid(
         // and the bottom bar; the bar itself carries On/Off, so no
         // redundant status text appears anywhere on the card.
         let name_face = if on || hot { F_BODY } else { F_DIM };
-        let name = ellipsize(name_face, m.title(), rect[2] - GRID_CARD_PAD * 2.0);
+        let name = ellipsize(name_face, m.title_tr(settings.language == 1), rect[2] - GRID_CARD_PAD * 2.0);
         let name_x = snap(rect[0] + (rect[2] - text_width(name_face, &name)) * 0.5);
         let name_baseline = if value.is_some() {
             rect[1] + 57.0
@@ -1768,7 +1847,7 @@ fn draw_grid(
             game,
             batch,
             if bar_on { F_BODY } else { F_DIM },
-            if bar_on { "Enabled" } else { "Disabled" },
+            if bar_on { tr(settings.language == 1, "Enabled", "Включено") } else { tr(settings.language == 1, "Disabled", "Выключено") },
             card.bar,
         );
     }
@@ -1975,18 +2054,19 @@ fn page_left(l: &Layout) -> f32 {
     b[0] + b[2] + 10.0
 }
 
-/// The header Enabled/Disabled pill (80×24) at the far right of a
+/// The header Enabled/Disabled pill (92×24) at the far right of a
 /// module page header, toggling the module itself. Cape (its own
 /// Wear toggle row) and Performance (no single on/off) have none.
-/// Single source for draw and click.
+/// Single source for draw and click. 92px (was 80) so the Russian
+/// "Выключено" (69.4px in F_BODY) keeps ~11px padding per side.
 fn header_state_pill(l: &Layout, module: Module) -> Option<[f32; 4]> {
     if matches!(module, Module::Cape | Module::Perf) {
         return None;
     }
     Some([
-        l.panel[0] + l.panel[2] - PAD - 14.0 - 80.0,
+        l.panel[0] + l.panel[2] - PAD - 14.0 - 92.0,
         l.back[1] + 2.0,
-        80.0,
+        92.0,
         24.0,
     ])
 }
@@ -2100,10 +2180,14 @@ fn cape_import_rects(
     left: f32,
     right: f32,
     row_bottom: f32,
+    ru: bool,
 ) -> ([f32; 4], [f32; 4], [f32; 4], f32) {
     let top = row_bottom + CAPE_IMPORT_TOP_PAD;
     let chip_w = |label: &str| text_width(F_BODY, label) + PAGE_KEY_PAD_X * 2.0;
-    let (paste_w, download_w) = (chip_w("Paste"), chip_w("Download"));
+    let (paste_w, download_w) = (
+        chip_w(tr(ru, "Paste", "Вставить")),
+        chip_w(tr(ru, "Download", "Скачать")),
+    );
     let chip_y = top + (CAPE_IMPORT_FIELD_H - PILL_H) * 0.5;
     let download = [right - download_w, chip_y, download_w, PILL_H];
     let paste = [download[0] - GAP - paste_w, chip_y, paste_w, PILL_H];
@@ -2119,7 +2203,8 @@ fn draw_cape_import(
     row_bottom: f32,
     mouse: [f32; 2],
 ) {
-    let (field, paste, download, status_baseline) = cape_import_rects(left, right, row_bottom);
+    let ru = current().language == 1;
+    let (field, paste, download, status_baseline) = cape_import_rects(left, right, row_bottom, ru);
     let (url, status, focused) = STATE.with_borrow(|st| {
         (
             st.cape_import_url.clone(),
@@ -2128,8 +2213,8 @@ fn draw_cape_import(
         )
     });
     let shown = ellipsize(F_BODY, &url, (field[2] - 22.0).max(0.0));
-    draw_field(game, batch, field, &shown, "Paste image URL...", focused);
-    for (rect, label) in [(paste, "Paste"), (download, "Download")] {
+    draw_field(game, batch, field, &shown, tr(ru, "Paste image URL...", "Вставьте URL изображения…"), focused);
+    for (rect, label) in [(paste, tr(ru, "Paste", "Вставить")), (download, tr(ru, "Download", "Скачать"))] {
         let hot = inside(rect, mouse);
         nine_slice(
             game,
@@ -2152,9 +2237,15 @@ const CAPE_CAPTION_DIM_DY: f32 = 36.0;
 /// Below the dim caption line, with this gap, sits the Delete Capes
 /// button (right-aligned in the cape column).
 const CAPE_DELETE_BUTTON_GAP: f32 = 8.0;
-const CAPE_DELETE_LABEL: &str = "Delete Capes";
-const CAPE_DELETE_CONFIRM_LABEL: &str = "Delete capes";
-const CAPE_DELETE_CANCEL_LABEL: &str = "Cancel";
+fn cape_delete_label(ru: bool) -> &'static str {
+    tr(ru, "Delete Capes", "Удалить плащи")
+}
+fn cape_delete_confirm_label(ru: bool) -> &'static str {
+    tr(ru, "Delete capes", "Удалить")
+}
+fn cape_delete_cancel_label(ru: bool) -> &'static str {
+    tr(ru, "Cancel", "Отмена")
+}
 /// Full-screen dim behind the delete confirmation modal.
 const CAPE_DELETE_DIM_ARGB: u32 = 0xB0000000;
 /// The confirmation card, centred on the screen.
@@ -2168,8 +2259,9 @@ fn cape_delete_button_rect(
     right: f32,
     rows_bottom: f32,
     footer_top: f32,
+    ru: bool,
 ) -> Option<[f32; 4]> {
-    let w = text_width(F_BODY, CAPE_DELETE_LABEL) + PAGE_KEY_PAD_X * 2.0;
+    let w = text_width(F_BODY, cape_delete_label(ru)) + PAGE_KEY_PAD_X * 2.0;
     let top = rows_bottom + CAPE_CAPTION_DIM_DY + CAPE_DELETE_BUTTON_GAP;
     let rect = [right - w, top, w, PILL_H];
     (rect[1] + rect[3] <= footer_top).then_some(rect)
@@ -2178,13 +2270,13 @@ fn cape_delete_button_rect(
 /// The confirmation card and its Delete/Cancel button rects, centred
 /// on a screen of the given size. Shared by the modal's draw and the
 /// click gate, so the hit areas are the drawn buttons by construction.
-fn cape_delete_confirm_rects(width: f32, height: f32) -> ([f32; 4], [f32; 4], [f32; 4]) {
+fn cape_delete_confirm_rects(width: f32, height: f32, ru: bool) -> ([f32; 4], [f32; 4], [f32; 4]) {
     let w = CAPE_DELETE_CARD_W.min((width - 24.0).max(0.0));
     let h = CAPE_DELETE_CARD_H.min((height - 24.0).max(0.0));
     let card = [((width - w) * 0.5).floor(), ((height - h) * 0.5).floor(), w, h];
     let delete_w =
-        text_width(F_BODY, CAPE_DELETE_CONFIRM_LABEL) + PAGE_KEY_PAD_X * 2.0;
-    let cancel_w = text_width(F_BODY, CAPE_DELETE_CANCEL_LABEL) + PAGE_KEY_PAD_X * 2.0;
+        text_width(F_BODY, cape_delete_confirm_label(ru)) + PAGE_KEY_PAD_X * 2.0;
+    let cancel_w = text_width(F_BODY, cape_delete_cancel_label(ru)) + PAGE_KEY_PAD_X * 2.0;
     let btn_y = card[1] + card[3] - PAD - PILL_H;
     let delete = [card[0] + card[2] - PAD - delete_w, btn_y, delete_w, PILL_H];
     let cancel = [delete[0] - GAP - cancel_w, btn_y, cancel_w, PILL_H];
@@ -2221,18 +2313,31 @@ fn draw_cape_delete_confirm(
     mouse: [f32; 2],
 ) {
     let count = STATE.with_borrow(|st| st.cape_names.len());
+    let ru = current().language == 1;
     game.native_fill(batch, [0.0, 0.0, width, height], CAPE_DELETE_DIM_ARGB);
-    let (card, delete, cancel) = cape_delete_confirm_rects(width, height);
+    let (card, delete, cancel) = cape_delete_confirm_rects(width, height, ru);
     nine_slice(game, batch, CARD, CARD_RADIUS, card);
     let x = card[0] + PAD;
-    text(game, batch, F_TITLE, "Delete all capes?", x, card[1] + 30.0);
-    let files = if count == 1 { "file" } else { "files" };
-    let lines = [
-        "This permanently deletes every cape picture".to_owned(),
-        format!("in the capes folder ({count} {files}). This cannot be"),
-        "undone - deleted capes cannot be backed up".to_owned(),
-        "or recovered.".to_owned(),
-    ];
+    text(game, batch, F_TITLE, tr(ru, "Delete all capes?", "Удалить все плащи?"), x, card[1] + 30.0);
+    let lines: Vec<String> = if ru {
+        vec![
+            "Это навсегда удалит все картинки плащей".to_owned(),
+            format!(
+                "из папки capes ({} {}).",
+                count,
+                plural_ru(count, "файл", "файла", "файлов")
+            ),
+            "Отменить удаление будет нельзя.".to_owned(),
+        ]
+    } else {
+        let files = if count == 1 { "file" } else { "files" };
+        vec![
+            "This permanently deletes every cape picture".to_owned(),
+            format!("in the capes folder ({count} {files}). This cannot be"),
+            "undone - deleted capes cannot be backed up".to_owned(),
+            "or recovered.".to_owned(),
+        ]
+    };
     for (i, line) in lines.iter().enumerate() {
         text(
             game,
@@ -2251,9 +2356,9 @@ fn draw_cape_delete_confirm(
         PILL_H * 0.5,
         cancel,
     );
-    chip_text(game, batch, F_BODY, CAPE_DELETE_CANCEL_LABEL, cancel);
+    chip_text(game, batch, F_BODY, cape_delete_cancel_label(ru), cancel);
     draw_cape_delete_button(game, batch, delete, mouse);
-    chip_text(game, batch, F_BODY, CAPE_DELETE_CONFIRM_LABEL, delete);
+    chip_text(game, batch, F_BODY, cape_delete_confirm_label(ru), delete);
 }
 
 /// Delete every cape picture in the capes folder (the scan set the
@@ -2340,15 +2445,15 @@ fn draw_page(
         game,
         batch,
         F_TITLE,
-        module.title(),
+        module.title_tr(settings.language == 1),
         left,
         l.back[1] + PAGE_TITLE_DY,
     );
     let hint = if module == Module::Cape {
         STATE.with_borrow(|st| st.cape_note.clone())
-            .unwrap_or_else(|| module.hint().to_owned())
+            .unwrap_or_else(|| module.hint_tr(settings.language == 1).to_owned())
     } else {
-        module.hint().to_owned()
+        module.hint_tr(settings.language == 1).to_owned()
     };
     text(game, batch, F_DIM, &hint, left, l.back[1] + PAGE_HINT_DY);
 
@@ -2371,7 +2476,7 @@ fn draw_page(
             game,
             batch,
             if pill_on { F_BODY } else { F_DIM },
-            if pill_on { "Enabled" } else { "Disabled" },
+            if pill_on { tr(settings.language == 1, "Enabled", "Включено") } else { tr(settings.language == 1, "Disabled", "Выключено") },
             pill,
         );
     }
@@ -2526,9 +2631,9 @@ fn draw_page(
                     .map(|(key, _)| key)
                     .unwrap_or_else(|| KEYS[*index].2.to_owned());
                 let label = if binding {
-                    "Press a key...".to_owned()
+                    tr(settings.language == 1, "Press a key...", "Нажмите клавишу…").to_owned()
                 } else {
-                    key_label(&bound)
+                    key_label(&bound, settings.language == 1)
                 };
                 let rect = key_chip_rect(&label, control_right, y, height);
                 let hot = binding || inside(rect, mouse);
@@ -2552,12 +2657,12 @@ fn draw_page(
     if module == Module::Cape {
         let (name, count, frames) = STATE.with_borrow(|st| {
             let name = if settings.cape_file == 0 {
-                "Default gold apple".to_owned()
+                tr(settings.language == 1, "Default gold apple", "Золотое яблоко").to_owned()
             } else {
                 st.cape_names
                     .get(usize::from(settings.cape_file) - 1)
                     .cloned()
-                    .unwrap_or_else(|| "Missing picture".to_owned())
+                    .unwrap_or_else(|| tr(settings.language == 1, "Missing picture", "Нет картинки").to_owned())
             };
             let frames = st.cape.as_ref().map(|f| f.pixels.len());
             (name, st.cape_names.len(), frames)
@@ -2572,7 +2677,16 @@ fn draw_page(
         let dim_baseline = y + CAPE_CAPTION_DIM_DY;
         if dim_baseline <= l.panel[1] + l.panel[3] - FOOTER_H {
             let line = if count == 0 {
-                "drop PNG or GIF in redline/capes/".to_owned()
+                tr(settings.language == 1, "drop PNG or GIF in redline/capes/", "PNG или GIF — в папку redline/capes/").to_owned()
+            } else if settings.language == 1 {
+                match frames {
+                    Some(1) => format!("{count} в redline/capes/ — 1 кадр"),
+                    Some(n) => format!(
+                        "{count} в redline/capes/ — {n} {}",
+                        plural_ru(n, "кадр", "кадра", "кадров")
+                    ),
+                    None => format!("{count} в redline/capes/"),
+                }
             } else {
                 match frames {
                     Some(1) => format!("{count} in redline/capes/  -  1 frame"),
@@ -2589,9 +2703,9 @@ fn draw_page(
         // the footer rule on a short panel.
         if count > 0 {
             let footer_top = l.panel[1] + l.panel[3] - FOOTER_H;
-            if let Some(rect) = cape_delete_button_rect(right, y, footer_top) {
+            if let Some(rect) = cape_delete_button_rect(right, y, footer_top, settings.language == 1) {
                 draw_cape_delete_button(game, batch, rect, mouse);
-                chip_text(game, batch, F_BODY, CAPE_DELETE_LABEL, rect);
+                chip_text(game, batch, F_BODY, cape_delete_label(settings.language == 1), rect);
             }
         }
 
@@ -2794,20 +2908,28 @@ fn draw_footer(
         ],
         HAIRLINE,
     );
+    let ru = current().language == 1;
     let hint = match page {
-        None => "Click to toggle | Gear / right-click for options",
-        Some(_) => "Click or drag a control to change it",
+        None => tr(ru, "Click to toggle | Gear / right-click for options", "Клик — вкл/выкл | шестерня — настройки"),
+        Some(_) => tr(ru, "Click or drag a control to change it", "Клик или перетаскивание меняет настройку"),
     };
     // The count that used to sit in the rail's foot now follows the
     // hint: the footer is the only place left for it, and on one line
     // it stays out of the way.
-    let shown = STATE.with_borrow(|st| visible(st.filter, &st.search).len());
-    // Total counts what the grid can show (Performance excluded, see
-    // `visible`), so an unfiltered list reads "15 modules", not a
-    // permanent "15 shown".
-    let total = visible(Category::All, "").len();
+    // `list_total` is this layout's `visible()` count, computed once
+    // in `layout_inner`; the grand total is the same filter with no
+    // query (Performance excluded, see `visible`), counted directly
+    // instead of allocating a second filtered list every frame.
+    let shown = l.list_total;
+    let total = active_modules().filter(|m| *m != Module::Perf).count();
     let caption = if shown == total {
-        format!("{total} modules")
+        if ru {
+            format!("{total} {}", plural_ru(total, "модуль", "модуля", "модулей"))
+        } else {
+            format!("{total} modules")
+        }
+    } else if ru {
+        format!("Показано: {shown}")
     } else {
         format!("{shown} shown")
     };
@@ -2821,7 +2943,10 @@ fn draw_footer(
     );
 
     let (fps, _, _) = game.native_frame_rate();
-    let stat = format!("{fps} fps   Esc closes");
+    let stat = format!(
+        "{fps} fps   {}",
+        tr(ru, "Esc closes", "Esc — закрыть")
+    );
     let stat_w = text_width(F_FAINT, &stat);
     text(
         game,
@@ -2907,47 +3032,99 @@ fn rows_for(
     module: Module,
     s: &Settings,
 ) -> Vec<(&'static str, Ctl)> {
+    let ru = s.language == 1;
     match module {
-        Module::Fullbright => vec![("Full brightness", Ctl::Toggle(s.fullbright))],
+        Module::Fullbright => vec![(tr(ru, "Full brightness", "Полная яркость"), Ctl::Toggle(s.fullbright))],
         Module::NoHurtCam => vec![
-            ("No damage shake", Ctl::Toggle(s.no_shake)),
-            ("No view bobbing", Ctl::Toggle(s.no_bob)),
+            (tr(ru, "No damage shake", "Без тряски от урона"), Ctl::Toggle(s.no_shake)),
+            (tr(ru, "No view bobbing", "Без покачивания камеры"), Ctl::Toggle(s.no_bob)),
         ],
         // No Frame-doubling row: Horizon's FSR 3.1 generation halves
         // real FPS here, and every Preset below forces it Off anyway.
         Module::Perf => {
             let live = live(game);
+            // Live readback of the engine culling/latency knobs: these
+            // rows write through `perf_apply`, like the rows above.
+            let hz = &game.settings.horizon;
+            let gpu_culling = match hz.gpu_culling {
+                crate::graphics::GpuCullingMode::Auto => 1,
+                crate::graphics::GpuCullingMode::On => 2,
+                crate::graphics::GpuCullingMode::Off => 0,
+            };
+            // Off = entity/particle culling Off + leaves Off; Max =
+            // Solid leaf shell (SolidAggressive, set manually in the
+            // engine UI, reads as Max too); Fast = Hidden leaves (or
+            // any other in-between state). FarDetail does not
+            // participate: it only affects LOD tiles, none of which
+            // exist at lod_distance 0.
+            let scene_culling = if matches!(hz.entity_culling, crate::graphics::EntityCullingMode::Off)
+                && matches!(hz.particle_culling, crate::graphics::ParticleCullingMode::Off)
+                && matches!(hz.leaf_culling, crate::graphics::LeafCullingMode::Off)
+            {
+                0
+            } else if matches!(
+                hz.leaf_culling,
+                crate::graphics::LeafCullingMode::Solid
+                    | crate::graphics::LeafCullingMode::SolidAggressive
+            ) {
+                2
+            } else if matches!(hz.leaf_culling, crate::graphics::LeafCullingMode::Hidden) {
+                1
+            } else {
+                1
+            };
+            // Exact pair written by the `Perf::ChunkSmoothing` toggle
+            // in `redline.rs` (presets now reset budgets to 0/0).
+            let chunk_smoothing = hz.chunk_updates == 10 && hz.upload_budget_kib == 3072;
+            let low_latency =
+                matches!(hz.present_mode, crate::graphics::PresentMode::Mailbox);
             vec![
-                ("Preset", Ctl::Actions { options: &PRESET_NAMES }),
+                (tr(ru, "Preset", "Пресет"), Ctl::Actions { options: if ru { &PRESET_NAMES_RU } else { &PRESET_NAMES } }),
                 (
-                    "Target fps",
+                    tr(ru, "Target fps", "Целевой FPS"),
                     Ctl::Chips {
                         options: &TARGET_NAMES,
                         selected: target_chip(s.perf_target),
                     },
                 ),
                 (
-                    "Upscaling",
+                    tr(ru, "Upscaling", "Апскейлинг"),
                     Ctl::Chips {
-                        options: &UPSCALE_NAMES,
+                        options: if ru { &UPSCALE_NAMES_RU } else { &UPSCALE_NAMES },
                         selected: live.upscale,
                     },
                 ),
                 (
-                    "Entities",
+                    tr(ru, "Entities", "Сущности"),
                     Ctl::Chips {
                         options: &ENTITY_NAMES,
                         selected: live.entities,
                     },
                 ),
-                ("Frame time", Ctl::Toggle(s.perf_readout)),
-                ("Auto resolution", Ctl::Toggle(s.perf_auto)),
+                (tr(ru, "Frame time", "Время кадра"), Ctl::Toggle(s.perf_readout)),
+                (tr(ru, "Auto resolution", "Авторазрешение"), Ctl::Toggle(s.perf_auto)),
+                (
+                    tr(ru, "GPU Culling", "GPU-отсечение"),
+                    Ctl::Chips {
+                        options: if ru { &["Выкл", "Авто", "Вкл"] } else { &["Off", "Auto", "On"] },
+                        selected: gpu_culling,
+                    },
+                ),
+                (
+                    tr(ru, "Scene Culling", "Отсечение сцены"),
+                    Ctl::Chips {
+                        options: if ru { &["Выкл", "Быстр.", "Макс."] } else { &["Off", "Fast", "Max"] },
+                        selected: scene_culling,
+                    },
+                ),
+                (tr(ru, "Chunk Smoothing", "Плавные чанки"), Ctl::Toggle(chunk_smoothing)),
+                (tr(ru, "Low Latency", "Низкая задержка"), Ctl::Toggle(low_latency)),
             ]
         }
         Module::HeldItems => vec![
-            ("Shrink held items", Ctl::Toggle(s.held)),
+            (tr(ru, "Shrink held items", "Уменьшать предметы в руке"), Ctl::Toggle(s.held)),
             (
-                "All items",
+                tr(ru, "All items", "Все предметы"),
                 Ctl::Slider {
                     value: s.held_all,
                     min: HELD_MIN,
@@ -2955,7 +3132,7 @@ fn rows_for(
                 },
             ),
             (
-                "Totem",
+                tr(ru, "Totem", "Тотем"),
                 Ctl::Slider {
                     value: s.held_totem,
                     min: HELD_MIN,
@@ -2963,7 +3140,7 @@ fn rows_for(
                 },
             ),
             (
-                "Sword",
+                tr(ru, "Sword", "Меч"),
                 Ctl::Slider {
                     value: s.held_sword,
                     min: HELD_MIN,
@@ -2971,7 +3148,7 @@ fn rows_for(
                 },
             ),
             (
-                "Axe",
+                tr(ru, "Axe", "Топор"),
                 Ctl::Slider {
                     value: s.held_axe,
                     min: HELD_MIN,
@@ -2979,7 +3156,7 @@ fn rows_for(
                 },
             ),
             (
-                "Shield",
+                tr(ru, "Shield", "Щит"),
                 Ctl::Slider {
                     value: s.held_shield,
                     min: HELD_MIN,
@@ -2987,7 +3164,7 @@ fn rows_for(
                 },
             ),
             (
-                "Utility",
+                tr(ru, "Utility", "Расходники"),
                 Ctl::Slider {
                     value: s.held_util,
                     min: HELD_MIN,
@@ -2995,7 +3172,7 @@ fn rows_for(
                 },
             ),
             (
-                "Totem pop",
+                tr(ru, "Totem pop", "Анимация тотема"),
                 Ctl::Slider {
                     value: s.totem_pop,
                     min: SMALLEST_POP,
@@ -3004,14 +3181,14 @@ fn rows_for(
             ),
         ],
         Module::ToggleSprint => vec![
-            ("Toggle sprint", Ctl::Toggle(s.sprint)),
-            ("Key", Ctl::Key(KEY_SPRINT)),
-            ("HUD label", Ctl::Toggle(s.sprint_hud)),
+            (tr(ru, "Toggle sprint", "Автоспринт"), Ctl::Toggle(s.sprint)),
+            (tr(ru, "Key", "Клавиша"), Ctl::Key(KEY_SPRINT)),
+            (tr(ru, "HUD label", "Подпись HUD"), Ctl::Toggle(s.sprint_hud)),
         ],
         Module::DecreasedFx => vec![
-            ("Turn down effects", Ctl::Toggle(s.fx)),
+            (tr(ru, "Turn down effects", "Снижать эффекты"), Ctl::Toggle(s.fx)),
             (
-                "All effects",
+                tr(ru, "All effects", "Все эффекты"),
                 Ctl::Slider {
                     value: s.fx_all,
                     min: FX_MIN,
@@ -3019,7 +3196,7 @@ fn rows_for(
                 },
             ),
             (
-                "Fire",
+                tr(ru, "Fire", "Огонь"),
                 Ctl::Slider {
                     value: s.fx_fire,
                     min: FX_MIN,
@@ -3027,7 +3204,7 @@ fn rows_for(
                 },
             ),
             (
-                "Block overlay",
+                tr(ru, "Block overlay", "Оверлей блоков"),
                 Ctl::Slider {
                     value: s.fx_block,
                     min: FX_MIN,
@@ -3035,7 +3212,7 @@ fn rows_for(
                 },
             ),
             (
-                "Water",
+                tr(ru, "Water", "Вода"),
                 Ctl::Slider {
                     value: s.fx_water,
                     min: FX_MIN,
@@ -3043,7 +3220,7 @@ fn rows_for(
                 },
             ),
             (
-                "Pumpkin",
+                tr(ru, "Pumpkin", "Тыква"),
                 Ctl::Slider {
                     value: s.fx_pumpkin,
                     min: FX_MIN,
@@ -3051,7 +3228,7 @@ fn rows_for(
                 },
             ),
             (
-                "Portal",
+                tr(ru, "Portal", "Портал"),
                 Ctl::Slider {
                     value: s.fx_portal,
                     min: FX_MIN,
@@ -3059,7 +3236,7 @@ fn rows_for(
                 },
             ),
             (
-                "Vignette",
+                tr(ru, "Vignette", "Виньетка"),
                 Ctl::Slider {
                     value: s.fx_vignette,
                     min: FX_MIN,
@@ -3067,7 +3244,7 @@ fn rows_for(
                 },
             ),
             (
-                "Powder snow",
+                tr(ru, "Powder snow", "Рыхлый снег"),
                 Ctl::Slider {
                     value: s.fx_powder,
                     min: FX_MIN,
@@ -3076,12 +3253,12 @@ fn rows_for(
             ),
         ],
         Module::BetterHitbox => vec![
-            ("Show hitboxes", Ctl::Toggle(s.hitbox)),
-            ("Key", Ctl::Key(KEY_HITBOX)),
-            ("Eye line", Ctl::Toggle(s.hitbox_eye)),
-            ("View arrow", Ctl::Toggle(s.hitbox_arrow)),
+            (tr(ru, "Show hitboxes", "Показывать хитбоксы"), Ctl::Toggle(s.hitbox)),
+            (tr(ru, "Key", "Клавиша"), Ctl::Key(KEY_HITBOX)),
+            (tr(ru, "Eye line", "Линия глаз"), Ctl::Toggle(s.hitbox_eye)),
+            (tr(ru, "View arrow", "Стрелка взгляда"), Ctl::Toggle(s.hitbox_arrow)),
             (
-                "Thickness",
+                tr(ru, "Thickness", "Толщина"),
                 Ctl::Slider {
                     value: s.hitbox_width,
                     min: HITBOX_MIN,
@@ -3089,52 +3266,52 @@ fn rows_for(
                 },
             ),
             (
-                "Colour",
+                tr(ru, "Colour", "Цвет"),
                 Ctl::Chips {
-                    options: &HITBOX_COLOR_NAMES,
+                    options: if ru { &HITBOX_COLOR_NAMES_RU } else { &HITBOX_COLOR_NAMES },
                     selected: s.hitbox_color as usize,
                 },
             ),
         ],
         Module::Weather => vec![(
-            "Sky you see",
+            tr(ru, "Sky you see", "Небо вокруг вас"),
             Ctl::Chips {
-                options: &WEATHER_NAMES,
+                options: if ru { &WEATHER_NAMES_RU } else { &WEATHER_NAMES },
                 selected: s.weather as usize,
             },
         )],
         Module::Zoom => vec![
-            ("Hold to zoom", Ctl::Toggle(s.zoom)),
+            (tr(ru, "Hold to zoom", "Держать для зума"), Ctl::Toggle(s.zoom)),
             (
-                "Zoom level",
+                tr(ru, "Zoom level", "Уровень зума"),
                 Ctl::Slider {
                     value: s.zoom_level,
                     min: 2,
                     max: 10,
                 },
             ),
-            ("Smooth", Ctl::Toggle(s.zoom_smooth)),
-            ("Wheel adjusts zoom", Ctl::Toggle(s.zoom_wheel)),
+            (tr(ru, "Smooth", "Плавно"), Ctl::Toggle(s.zoom_smooth)),
+            (tr(ru, "Wheel adjusts zoom", "Колесо мыши — зум"), Ctl::Toggle(s.zoom_wheel)),
         ],
         Module::Map => vec![
-            ("Show map", Ctl::Toggle(s.map)),
-            ("Key", Ctl::Key(KEY_MAP)),
-            ("Smooth zoom", Ctl::Toggle(s.map_smooth)),
-            ("Block grid", Ctl::Toggle(s.map_grid)),
-            ("Waypoints on map", Ctl::Toggle(s.map_wp)),
-            ("Open map", Ctl::Actions { options: &["Open"] }),
+            (tr(ru, "Show map", "Показывать карту"), Ctl::Toggle(s.map)),
+            (tr(ru, "Key", "Клавиша"), Ctl::Key(KEY_MAP)),
+            (tr(ru, "Smooth zoom", "Плавный зум"), Ctl::Toggle(s.map_smooth)),
+            (tr(ru, "Block grid", "Сетка блоков"), Ctl::Toggle(s.map_grid)),
+            (tr(ru, "Waypoints on map", "Метки на карте"), Ctl::Toggle(s.map_wp)),
+            (tr(ru, "Open map", "Открыть карту"), Ctl::Actions { options: if ru { &["Открыть"] } else { &["Open"] } }),
         ],
         Module::Waypoints => vec![
-            ("Show waypoints", Ctl::Toggle(s.waypoints)),
-            ("Key: add here", Ctl::Key(KEY_WP_ADD)),
-            ("Key: show/hide", Ctl::Key(KEY_WP_SHOW)),
-            ("Key: manage", Ctl::Key(KEY_WP_LIST)),
-            ("Manage waypoints", Ctl::Actions { options: &["Open"] }),
-            ("Death waypoint", Ctl::Toggle(s.wp_death)),
-            ("Aurora ribbons", Ctl::Toggle(s.wp_beams)),
-            ("Block markers", Ctl::Toggle(s.wp_blocks)),
+            (tr(ru, "Show waypoints", "Показывать метки"), Ctl::Toggle(s.waypoints)),
+            (tr(ru, "Key: add here", "Клавиша: добавить здесь"), Ctl::Key(KEY_WP_ADD)),
+            (tr(ru, "Key: show/hide", "Клавиша: показать/скрыть"), Ctl::Key(KEY_WP_SHOW)),
+            (tr(ru, "Key: manage", "Клавиша: список меток"), Ctl::Key(KEY_WP_LIST)),
+            (tr(ru, "Manage waypoints", "Управление метками"), Ctl::Actions { options: if ru { &["Открыть"] } else { &["Open"] } }),
+            (tr(ru, "Death waypoint", "Метка смерти"), Ctl::Toggle(s.wp_death)),
+            (tr(ru, "Aurora ribbons", "Световые лучи"), Ctl::Toggle(s.wp_beams)),
+            (tr(ru, "Block markers", "Метки блоков"), Ctl::Toggle(s.wp_blocks)),
             (
-                "Range",
+                tr(ru, "Range", "Дальность"),
                 Ctl::Slider {
                     value: s.wp_range,
                     min: WP_RANGE_MIN,
@@ -3147,10 +3324,10 @@ fn rows_for(
                 return Vec::new();
             }
             vec![
-                ("Free camera", Ctl::Toggle(s.freecam)),
-                ("Key", Ctl::Key(KEY_FREECAM)),
+                (tr(ru, "Free camera", "Свободный обзор"), Ctl::Toggle(s.freecam)),
+                (tr(ru, "Key", "Клавиша"), Ctl::Key(KEY_FREECAM)),
                 (
-                    "Speed",
+                    tr(ru, "Speed", "Скорость"),
                     Ctl::Slider {
                         value: s.freecam_speed,
                         min: FREECAM_SPEED_MIN,
@@ -3160,55 +3337,89 @@ fn rows_for(
             ]
         }
         Module::Coordinates => vec![
-            ("Show coordinates", Ctl::Toggle(s.coords)),
-            ("Show X", Ctl::Toggle(s.coords_x)),
-            ("Show Y", Ctl::Toggle(s.coords_y)),
-            ("Show Z", Ctl::Toggle(s.coords_z)),
-            ("Show Biome", Ctl::Toggle(s.coords_biome)),
+            (tr(ru, "Show coordinates", "Показывать координаты"), Ctl::Toggle(s.coords)),
+            (tr(ru, "Show X", "Показать X"), Ctl::Toggle(s.coords_x)),
+            (tr(ru, "Show Y", "Показать Y"), Ctl::Toggle(s.coords_y)),
+            (tr(ru, "Show Z", "Показать Z"), Ctl::Toggle(s.coords_z)),
+            (tr(ru, "Show Biome", "Показать биом"), Ctl::Toggle(s.coords_biome)),
         ],
         Module::Media => {
             if !MEDIA_ENABLED {
                 return Vec::new();
             }
             vec![
-                ("Media controls", Ctl::Toggle(s.media)),
-                ("Key: previous", Ctl::Key(KEY_MEDIA_PREV)),
-                ("Key: play/pause", Ctl::Key(KEY_MEDIA_PLAY_PAUSE)),
-                ("Key: next", Ctl::Key(KEY_MEDIA_NEXT)),
-                ("Key: stop", Ctl::Key(KEY_MEDIA_STOP)),
+                (tr(ru, "Media controls", "Управление медиа"), Ctl::Toggle(s.media)),
+                (tr(ru, "Key: previous", "Клавиша: назад"), Ctl::Key(KEY_MEDIA_PREV)),
+                (tr(ru, "Key: play/pause", "Клавиша: играть/пауза"), Ctl::Key(KEY_MEDIA_PLAY_PAUSE)),
+                (tr(ru, "Key: next", "Клавиша: вперёд"), Ctl::Key(KEY_MEDIA_NEXT)),
+                (tr(ru, "Key: stop", "Клавиша: стоп"), Ctl::Key(KEY_MEDIA_STOP)),
             ]
         }
         Module::Fps => vec![
             ("FPS", Ctl::Toggle(s.fps)),
             ("1% low", Ctl::Toggle(s.fps_low)),
-            ("Frame time", Ctl::Toggle(s.perf_readout)),
-            ("Snap to grid", Ctl::Toggle(s.hud_snap)),
-            ("Edit HUD layout", Ctl::Actions { options: &["Open"] }),
+            (tr(ru, "Frame time", "Время кадра"), Ctl::Toggle(s.perf_readout)),
+            (tr(ru, "Snap to grid", "Прилипание к сетке"), Ctl::Toggle(s.hud_snap)),
+            (tr(ru, "Edit HUD layout", "Настроить HUD"), Ctl::Actions { options: if ru { &["Открыть"] } else { &["Open"] } }),
         ],
         Module::Durability => vec![
-            ("Show durability", Ctl::Toggle(s.durability)),
-            ("Armor durability", Ctl::Toggle(s.durability_armor)),
-            ("Item durability", Ctl::Toggle(s.durability_item)),
-            ("On-hover durability", Ctl::Toggle(s.durability_hover)),
-            ("Off-hand durability", Ctl::Toggle(s.durability_offhand)),
+            (tr(ru, "Show durability", "Показывать прочность"), Ctl::Toggle(s.durability)),
+            (tr(ru, "Armor durability", "Прочность брони"), Ctl::Toggle(s.durability_armor)),
+            (tr(ru, "Item durability", "Прочность предмета"), Ctl::Toggle(s.durability_item)),
+            (tr(ru, "On-hover durability", "Прочность при наведении"), Ctl::Toggle(s.durability_hover)),
+            (tr(ru, "Off-hand durability", "Прочность второй руки"), Ctl::Toggle(s.durability_offhand)),
+        ],
+        Module::MotionBlur => vec![
+            (
+                tr(ru, "Intensity", "Интенсивность"),
+                Ctl::Slider {
+                    value: s.motion_blur_intensity,
+                    min: 10,
+                    max: 200,
+                },
+            ),
+            (
+                tr(ru, "Max Blur", "Макс. размытие"),
+                Ctl::Slider {
+                    value: s.motion_blur_max,
+                    min: 1,
+                    max: 10,
+                },
+            ),
+            (
+                tr(ru, "Samples", "Сэмплы"),
+                Ctl::Chips {
+                    options: &["4", "8", "12", "16"],
+                    selected: s.motion_blur_samples as usize,
+                },
+            ),
+            (
+                tr(ru, "Min Speed", "Мин. скорость"),
+                Ctl::Slider {
+                    value: s.motion_blur_min_speed,
+                    min: 0,
+                    max: 20,
+                },
+            ),
+            (tr(ru, "Disable in Menus", "Откл. в меню"), Ctl::Toggle(s.motion_blur_no_gui)),
         ],
         Module::Cape => vec![
-            ("Wear cape", Ctl::Toggle(s.cape)),
-            ("Picture", Ctl::Actions { options: &CAPE_ACTIONS }),
-            ("Folder", Ctl::Actions { options: &["Open capes folder"] }),
+            (tr(ru, "Wear cape", "Носить плащ"), Ctl::Toggle(s.cape)),
+            (tr(ru, "Picture", "Файл"), Ctl::Actions { options: if ru { &CAPE_ACTIONS_RU } else { &CAPE_ACTIONS } }),
+            (tr(ru, "Folder", "Папка"), Ctl::Actions { options: if ru { &["Открыть папку плащей"] } else { &["Open capes folder"] } }),
             (
-                "Speed",
+                tr(ru, "Speed", "Скорость"),
                 Ctl::Slider {
                     value: s.cape_speed,
                     min: CAPE_SPEED_MIN,
                     max: CAPE_SPEED_MAX,
                 },
             ),
-            ("Cloth physics", Ctl::Toggle(s.cape_flow)),
+            (tr(ru, "Cloth physics", "Физика ткани"), Ctl::Toggle(s.cape_flow)),
             (
-                "Lunar import",
+                tr(ru, "Lunar import", "Импорт с Lunar"),
                 Ctl::Actions {
-                    options: &CAPE_LUNAR_ACTIONS,
+                    options: if ru { &CAPE_LUNAR_ACTIONS_RU } else { &CAPE_LUNAR_ACTIONS },
                 },
             ),
         ],
@@ -3228,7 +3439,8 @@ pub(super) fn click(
     // open: its Delete button deletes, anything else (Cancel included)
     // only closes it, and nothing reaches the GUI underneath.
     if STATE.with_borrow(|st| st.cape_delete_confirm) {
-        let (_, delete, _) = cape_delete_confirm_rects(rect[2], rect[3]);
+        let (_, delete, _) =
+            cape_delete_confirm_rects(rect[2], rect[3], current().language == 1);
         if button == 0 && inside(delete, mouse) {
             execute_cape_delete(game);
         } else {
@@ -3276,6 +3488,19 @@ pub(super) fn click(
             st.fx.edit = true;
             st.fx.hud_drag = None;
         });
+        return true;
+    }
+
+    // The EN|RU pill sets the interface language; `commit` marks the
+    // settings dirty and the frame flush persists the diff, and every
+    // draw reads `current()` so all localized strings switch live.
+    if inside(l.lang_en, mouse) || inside(l.lang_ru, mouse) {
+        let target = if inside(l.lang_ru, mouse) { 1 } else { 0 };
+        let mut s = current();
+        if s.language != target {
+            s.language = target;
+            commit(game, s);
+        }
         return true;
     }
 
@@ -3411,10 +3636,11 @@ pub(super) fn click(
                     .mod_key(ID, KEYS[*index].0)
                     .map(|(key, _)| key)
                     .unwrap_or_else(|| KEYS[*index].2.to_owned());
+                let ru = current().language == 1;
                 let label = if binding {
-                    "Press a key...".to_owned()
+                    tr(ru, "Press a key...", "Нажмите клавишу…").to_owned()
                 } else {
-                    key_label(&bound)
+                    key_label(&bound, ru)
                 };
                 if inside(key_chip_rect(&label, control_right, y, height), mouse) {
                     change = Some(Act::Bind);
@@ -3432,7 +3658,8 @@ pub(super) fn click(
         y += height;
         if module == Module::Cape && i == CAPE_FOLDER_ROW {
             let left = l.panel[0] + PAD + CAPE_CARD_W + CAPE_COL_GAP + 14.0;
-            let (field, paste, download, _) = cape_import_rects(left, right, y);
+            let (field, paste, download, _) =
+                cape_import_rects(left, right, y, current().language == 1);
             if inside(field, mouse) {
                 STATE.with_borrow_mut(|st| st.create.field = Field::CapeImport);
                 return true;
@@ -3455,7 +3682,8 @@ pub(super) fn click(
         && STATE.with_borrow(|st| !st.cape_names.is_empty())
     {
         let footer_top = l.panel[1] + l.panel[3] - FOOTER_H;
-        if let Some(rect) = cape_delete_button_rect(right, y, footer_top)
+        if let Some(rect) =
+            cape_delete_button_rect(right, y, footer_top, current().language == 1)
             && inside(rect, mouse)
         {
             STATE.with_borrow_mut(|st| st.cape_delete_confirm = true);
@@ -3509,6 +3737,29 @@ fn apply(
         }
         (Module::Perf, 4) => s.perf_readout = !s.perf_readout,
         (Module::Perf, 5) => s.perf_auto = !s.perf_auto,
+        (Module::Perf, 6) => {
+            if let Act::Chip(k) = act {
+                STATE.with_borrow_mut(|st| st.perf = Some(Perf::GpuCulling(k as u8)));
+            }
+        }
+        (Module::Perf, 7) => {
+            if let Act::Chip(k) = act {
+                STATE.with_borrow_mut(|st| st.perf = Some(Perf::SceneCulling(k as u8)));
+            }
+        }
+        (Module::Perf, 8) => {
+            // Toggle means our exact smoothed pair (see readback).
+            let h = &game.settings.horizon;
+            let on = !(h.chunk_updates == 10 && h.upload_budget_kib == 3072);
+            STATE.with_borrow_mut(|st| st.perf = Some(Perf::ChunkSmoothing(on)));
+        }
+        (Module::Perf, 9) => {
+            let on = !matches!(
+                game.settings.horizon.present_mode,
+                crate::graphics::PresentMode::Mailbox
+            );
+            STATE.with_borrow_mut(|st| st.perf = Some(Perf::LowLatency(on)));
+        }
         (Module::HeldItems, 0) => s.held = !s.held,
         (Module::HeldItems, 1) => {
             // "All items" sets every kind, so one drag shrinks everything.
@@ -3670,6 +3921,29 @@ fn apply(
         (Module::Durability, 2) => s.durability_item = !s.durability_item,
         (Module::Durability, 3) => s.durability_hover = !s.durability_hover,
         (Module::Durability, 4) => s.durability_offhand = !s.durability_offhand,
+        (Module::MotionBlur, 0) => {
+            if let Act::Value(v) = act {
+                s.motion_blur_intensity = v.clamp(10, 200);
+            }
+        }
+        (Module::MotionBlur, 1) => {
+            if let Act::Value(v) = act {
+                s.motion_blur_max = v.clamp(1, 10);
+            }
+        }
+        (Module::MotionBlur, 2) => {
+            if let Act::Chip(k) = act {
+                if k < 4 {
+                    s.motion_blur_samples = k as u8;
+                }
+            }
+        }
+        (Module::MotionBlur, 3) => {
+            if let Act::Value(v) = act {
+                s.motion_blur_min_speed = v.min(20);
+            }
+        }
+        (Module::MotionBlur, 4) => s.motion_blur_no_gui = !s.motion_blur_no_gui,
         (Module::Media, 0) => s.media = !s.media,
         (Module::Media, 1) => {
             if let Act::Bind = act {
@@ -3774,12 +4048,12 @@ fn apply(
 }
 
 /// A binding's short name: `key.keyboard.right.shift` reads "RShift".
-fn key_label(key: &str) -> String {
+fn key_label(key: &str, ru: bool) -> String {
     let name = key.strip_prefix("key.keyboard.").unwrap_or(key);
     if let Some(button) = name.strip_prefix("key.mouse.") {
         let mut chars = button.chars();
         let first = chars.next().map(|c| c.to_ascii_uppercase()).unwrap_or('?');
-        return format!("Mouse {first}{}", chars.as_str());
+        return format!("{} {first}{}", tr(ru, "Mouse", "Мышь"), chars.as_str());
     }
     match name {
         "right.shift" => "RShift".to_owned(),
@@ -3788,7 +4062,7 @@ fn key_label(key: &str) -> String {
         "right.control" => "RCtrl".to_owned(),
         "left.alt" => "LAlt".to_owned(),
         "right.alt" => "RAlt".to_owned(),
-        "space" => "Space".to_owned(),
+        "space" => tr(ru, "Space", "Пробел").to_owned(),
         "escape" => "Esc".to_owned(),
         "tab" => "Tab".to_owned(),
         "enter" => "Enter".to_owned(),

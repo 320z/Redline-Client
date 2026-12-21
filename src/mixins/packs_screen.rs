@@ -31,7 +31,13 @@ fn redline_packs_screen(
     crate::game::redline_platform::ensure(game);
     let settings = crate::game::redline_platform::current();
     crate::game::redline_platform::sync_string(&settings);
-    let label = if settings.show_string {
+    let label = if settings.language == 1 {
+        if settings.show_string {
+            "Show String: ВКЛ"
+        } else {
+            "Show String: ВЫКЛ"
+        }
+    } else if settings.show_string {
         "Show String: ON"
     } else {
         "Show String: OFF"

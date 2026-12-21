@@ -41,6 +41,10 @@ pub const CARD_BADGE_ON_ARGB: u32 = 0x8C9E3A36;
 pub const SCROLLBAR_TRACK_ARGB: u32 = 0x14FF_FFFF;
 pub const SCROLLBAR_THUMB_ARGB: u32 = 0x59FF_FFFF;
 pub const SCROLLBAR_THUMB_HOT_ARGB: u32 = 0x9EFF_FFFF;
+/// `INK` as an ARGB colour (the S0 Body face tint / `native_sprite` tint).
+pub const INK_ARGB: u32 = 0xFFF2F4F8;
+/// `INK_DIM` as an ARGB colour (the S0 Dim face tint).
+pub const INK_DIM_ARGB: u32 = 0xFF9299A5;
 /// `INK_FAINT` as an `native_fill` ARGB colour.
 pub const INK_FAINT_ARGB: u32 = 0xFF60676F;
 /// Hairline rules: white at 15%. Full rules only; the pilot dropped the
@@ -156,15 +160,21 @@ pub const GRID_CARD_PAD: f32 = 12.0;
 pub const GEAR_BTN: f32 = 24.0;
 /// Header controls: one height, sitting on the top padding line.
 pub const HEADER_CONTROL_H: f32 = 28.0;
+/// Desired search-field width; the header layout shrinks it toward
+/// this floor on narrow panels so the wordmark, language pill and
+/// Edit HUD button never overlap (see `layout_inner`).
 pub const SEARCH_W: f32 = 176.0;
-pub const EDIT_HUD_W: f32 = 96.0;
+pub const SEARCH_MIN_W: f32 = 72.0;
 pub const SW_W: f32 = 32.0;
 pub const SW_H: f32 = 18.0;
 /// The baked knob piece is 28 texels = 14 GUI px; the travel in
 /// `draw_switch` is derived from this, so the two cannot drift.
 pub const KNOB: f32 = 14.0;
 /// Rows one module's page may have; the animation arrays are sized by it.
-pub const ROWS_PER_MODULE: usize = 9;
+/// Performance uses 10 (preset/target/upscale/entities/readout/auto plus
+/// culling/latency/smoothing); 12 leaves headroom without resizing arrays
+/// per module — every slot allocates the same capacity either way.
+pub const ROWS_PER_MODULE: usize = 12;
 
 // Module pages (task 6-i): quiet hairline-separated list rows on the same
 // glass panel as the menu list. Label left, control right, one row height.

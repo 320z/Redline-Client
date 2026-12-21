@@ -11,7 +11,7 @@ use super::redline_maplogic::pretty_biome;
 use super::redline_waypoints::draw_waypoint_markers;
 use super::redline_settings::{
     ARMOR_DUR_HUD_HOME, COORDS_HUD_HOME, MEDIA_HUD_HOME, OFFHAND_DUR_HUD_HOME, SPRINT_HUD_HOME,
-    Settings, corner_positions,
+    Settings, corner_positions, tr,
 };
 use super::redline_theme::*;
 use super::redline_ui::*;
@@ -95,7 +95,7 @@ pub(super) fn coords_line(game: &crate::game::Game<'_>, s: &Settings) -> String 
             .native_client_level()
             .and_then(|level| game.level_client_biome(level, [x, y, z]))
             .map(|name| pretty_biome(&name))
-            .unwrap_or_else(|| "Unknown".to_owned());
+            .unwrap_or_else(|| tr(current().language == 1, "Unknown", "Неизвестно").to_owned());
         parts.push(format!("/  {biome}"));
     }
     parts.join("  ")
@@ -131,9 +131,9 @@ fn media_line() -> String {
 /// The sprint label's text, which the editor shows before you place it.
 fn sprint_line() -> &'static str {
     if STATE.with_borrow(|st| st.sprint_on) {
-        "Sprinting toggled"
+        tr(current().language == 1, "Sprinting toggled", "Спринт включён")
     } else {
-        "Sprint untoggled"
+        tr(current().language == 1, "Sprint untoggled", "Спринт выключен")
     }
 }
 
@@ -287,7 +287,7 @@ pub(super) fn edit_ui(
     ];
     if MEDIA_ENABLED {
         lines.push(if media.is_empty() {
-            "No media playing".to_owned()
+            tr(current().language == 1, "No media playing", "Ничего не играет").to_owned()
         } else {
             media.clone()
         });
@@ -297,8 +297,8 @@ pub(super) fn edit_ui(
     // The durability slots carry no line text: their handles are the
     // slot cells themselves (see below), sized exactly as the world
     // draws them, so the strings here are never measured or drawn.
-    lines.push("Armor".to_owned());
-    lines.push("Offhand".to_owned());
+    lines.push(tr(current().language == 1, "Armor", "Броня").to_owned());
+    lines.push(tr(current().language == 1, "Offhand", "Вторая рука").to_owned());
     positions.push(s.hud_armor_dur);
     positions.push(s.hud_offhand_dur);
     shown.push(s.durability && s.durability_armor);
@@ -384,18 +384,18 @@ pub(super) fn draw_hud_canvas(
     ];
     if MEDIA_ENABLED {
         lines.push(if media.is_empty() {
-            "No media playing".to_owned()
+            tr(current().language == 1, "No media playing", "Ничего не играет").to_owned()
         } else {
             media.clone()
         });
         shown.push(settings.media && !media.is_empty());
     }
-    lines.push("Armor".to_owned());
-    lines.push("Offhand".to_owned());
+    lines.push(tr(current().language == 1, "Armor", "Броня").to_owned());
+    lines.push(tr(current().language == 1, "Offhand", "Вторая рука").to_owned());
     shown.push(settings.durability && settings.durability_armor);
     shown.push(settings.durability && settings.durability_offhand);
 
-    let title = "HUD LAYOUT";
+    let title = tr(current().language == 1, "HUD LAYOUT", "РАСПОЛОЖЕНИЕ HUD");
     text(
         game,
         batch,
@@ -404,7 +404,7 @@ pub(super) fn draw_hud_canvas(
         (batch.width - text_width(F_TITLE, title)) * 0.5,
         HUD_EDITOR_TITLE_DY,
     );
-    let hint = "Drag a label anywhere. Click armor to flip it horizontal/vertical.";
+    let hint = tr(current().language == 1, "Drag a label anywhere. Click armor to flip it horizontal/vertical.", "Перетаскивайте подписи. Клик по броне — ориентация.");
     text(
         game,
         batch,
@@ -421,7 +421,7 @@ pub(super) fn draw_hud_canvas(
         CHIP_RADIUS,
         ui.reset,
     );
-    chip_text(game, batch, F_BODY, "Reset", ui.reset);
+    chip_text(game, batch, F_BODY, tr(current().language == 1, "Reset", "Сброс"), ui.reset);
     // Done is the primary action: BAR_OFF base with BAR_ON
     // brightening on hover, matching the modal/page primaries.
     nine_slice(game, batch, BAR_OFF, 6.0, ui.done);
@@ -436,7 +436,7 @@ pub(super) fn draw_hud_canvas(
             if inside(ui.done, mouse) { 1.0 } else { 0.82 },
         )),
     );
-    chip_text(game, batch, F_BODY, "Done", ui.done);
+    chip_text(game, batch, F_BODY, tr(current().language == 1, "Done", "Готово"), ui.done);
 
     // The labels come last so one that sits low, over a corner chip, stays
     // readable and grabbable while the chips are on screen.
@@ -646,9 +646,9 @@ pub(super) fn draw_hud(
     if sprint_hud {
         let on = STATE.with_borrow(|st| st.sprint_on);
         let line = if on {
-            "Sprinting toggled"
+            tr(current().language == 1, "Sprinting toggled", "Спринт включён")
         } else {
-            "Sprint untoggled"
+            tr(current().language == 1, "Sprint untoggled", "Спринт выключен")
         };
         // Label face, measured and drawn in the same face (the span was
         // already the label width; the brighter body strips it used to be
@@ -766,7 +766,7 @@ fn readout(game: &crate::game::Game<'_>, settings: &Settings) -> String {
         // Only worth saying while the adaptive resolution is holding back.
         if factor < 0.995 {
             let percent = (game.settings.horizon.resolution_scale as f32 * factor).round();
-            line.push_str(&format!("  auto {percent:.0}%"));
+            line.push_str(&format!("  {} {percent:.0}%", tr(settings.language == 1, "auto", "авто")));
         }
     }
     line
@@ -804,7 +804,7 @@ pub(super) fn draw_tab_badges(game: &crate::game::Game<'_>, batch: &mut crate::h
             }
             let name = STATE
                 .with_borrow(|st| st.title_name.clone())
-                .unwrap_or_else(|| "Player".to_owned());
+                .unwrap_or_else(|| tr(current().language == 1, "Player", "Игрок").to_owned());
             (vec![horizon_client::tab_list::TabPlayer::new(uuid, name)], 9)
         }
     };

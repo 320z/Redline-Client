@@ -20,6 +20,7 @@ use super::redline::{
 use super::redline_platform::{
     STATE, TitleAction, commit, current, ensure, scan_title_wallpaper, tick_dt,
 };
+use super::redline_settings::tr;
 use super::redline_theme::*;
 use super::redline_ui::*;
 use super::redline_waypoints::anim_time;
@@ -27,6 +28,8 @@ use super::redline_waypoints::anim_time;
 /// Wallpaper preset names, indexed by `Settings.title_wall`.
 pub(super) const TITLE_WALL_NAMES: [&str; 7] =
     ["Snow", "Graphite", "Wave", "Horizon", "Panorama", "Custom", "Vanilla"];
+pub(super) const TITLE_WALL_NAMES_RU: [&str; 7] =
+    ["Снег", "Графит", "Волна", "Горизонт", "Панорама", "Свой", "Ванилла"];
 /// The player's own photo preset (skipped by the cycle when the folder
 /// has no photo yet) and the vanilla preset: our button sits on vanilla's
 /// title, nothing else.
@@ -210,13 +213,16 @@ pub(super) fn draw_title(
     }
 
     // First-session hint: left-click picks a photo, right-click cycles.
+    let tip = tr(
+        settings.language == 1,
+        "Tip: click the grid icon to pick a wallpaper photo",
+        "Совет: нажмите значок сетки, чтобы выбрать фото",
+    )
+    .to_owned();
     STATE.with_borrow_mut(|st| {
         if !st.title_tip_shown && st.toast.is_none() {
             st.title_tip_shown = true;
-            st.toast = Some((
-                "Tip: click the grid icon to pick a wallpaper photo".to_owned(),
-                3.4,
-            ));
+            st.toast = Some((tip, 3.4));
         }
     });
 
@@ -289,10 +295,10 @@ pub(super) fn draw_title(
     // Drawn rects lift 2 px at full hover; hit rects (click_title's
     // layout) never move.
     let lifted = |rect: [f32; 4], p: f32| [rect[0], rect[1] - 2.0 * p, rect[2], rect[3]];
-    title_button(game, batch, lifted(l.single, hover[0]), "Singleplayer", hover[0], true, TITLE_TRACK_LABEL, true);
-    title_button(game, batch, lifted(l.multi, hover[1]), "Multiplayer", hover[1], mp_enabled, TITLE_TRACK_LABEL, false);
-    title_button(game, batch, lifted(l.options, hover[2]), "Options", hover[2], true, TITLE_TRACK_SPLIT, false);
-    title_button(game, batch, lifted(l.quit, hover[3]), "Quit", hover[3], true, TITLE_TRACK_SPLIT, false);
+    title_button(game, batch, lifted(l.single, hover[0]), tr(settings.language == 1, "Singleplayer", "Одиночная игра"), hover[0], true, TITLE_TRACK_LABEL, true);
+    title_button(game, batch, lifted(l.multi, hover[1]), tr(settings.language == 1, "Multiplayer", "Сетевая игра"), hover[1], mp_enabled, TITLE_TRACK_LABEL, false);
+    title_button(game, batch, lifted(l.options, hover[2]), tr(settings.language == 1, "Options", "Настройки"), hover[2], true, TITLE_TRACK_SPLIT, false);
+    title_button(game, batch, lifted(l.quit, hover[3]), tr(settings.language == 1, "Quit", "Выйти"), hover[3], true, TITLE_TRACK_SPLIT, false);
 
     draw_wallpaper_button(game, batch, &l, mouse, hover[4]);
 
@@ -307,23 +313,29 @@ pub(super) fn draw_title(
     }
 }
 
-/// The welcome line: the cached name, ASCII-only (the baked font has no
-/// other glyphs), trimmed to fit the top-centre band.
+/// The welcome line: the cached name (printable Unicode — control
+/// characters dropped, so Cyrillic names render instead of
+/// vanishing), trimmed to fit the top-centre band. All counting is
+/// in chars, never bytes.
 fn welcome_line() -> String {
     let raw = STATE
         .with_borrow(|st| st.title_name.clone())
         .unwrap_or_default();
     let name: String = raw
         .chars()
-        .filter(|c| (' '..='~').contains(c))
+        .filter(|c| !c.is_control())
         .take(24)
         .collect();
     let name = name.trim();
     if name.is_empty() {
-        return "Welcome back".to_owned();
+        return tr(current().language == 1, "Welcome back", "С возвращением").to_owned();
     }
-    let mut line = format!("Welcome back, {name}");
-    while line.len() > 10 && tracked_width(F_DIM, &line, TITLE_TRACK_WIDE) > 420.0 {
+    let mut line = if current().language == 1 {
+        format!("С возвращением, {name}")
+    } else {
+        format!("Welcome back, {name}")
+    };
+    while line.chars().count() > 10 && tracked_width(F_DIM, &line, TITLE_TRACK_WIDE) > 420.0 {
         line.pop();
     }
     line
@@ -690,19 +702,25 @@ fn cycle_wallpaper(game: &crate::game::Game<'_>) {
     s.title_wall = next;
     commit(game, s);
     let name = wall_name(next, &custom);
+    let toast = format!("{}: {name}", tr(current().language == 1, "Wallpaper", "Обои"));
     STATE.with_borrow_mut(|st| {
-        st.toast = Some((format!("Wallpaper: {name}"), 2.2));
+        st.toast = Some((toast, 2.2));
     });
 }
 
 /// A preset's toast name; the custom preset names its file, middle-
 /// ellipsised to fit the toast chip.
 fn wall_name(wall: u8, custom: &Option<String>) -> String {
+    let names = if current().language == 1 {
+        &TITLE_WALL_NAMES_RU
+    } else {
+        &TITLE_WALL_NAMES
+    };
     if wall != TITLE_WALL_CUSTOM {
-        return TITLE_WALL_NAMES[wall as usize].to_owned();
+        return names[wall as usize].to_owned();
     }
     let Some(name) = custom else {
-        return TITLE_WALL_NAMES[wall as usize].to_owned();
+        return names[wall as usize].to_owned();
     };
     let chars: Vec<char> = name.chars().collect();
     let shown: String = if chars.len() > 22 {
@@ -712,5 +730,5 @@ fn wall_name(wall: u8, custom: &Option<String>) -> String {
     } else {
         name.clone()
     };
-    format!("Custom ({shown})")
+    format!("{} ({shown})", tr(current().language == 1, "Custom", "Свой"))
 }
